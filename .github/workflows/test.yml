@@ -1,0 +1,50 @@
+name: Telegram Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install Telethon
+        run: python3 -m pip install telethon==1.46.0
+
+      - name: Schedule message
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          SESSION: ${{ secrets.TELEGRAM_SESSION }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import timedelta
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+
+          client = TelegramClient(
+              StringSession(os.environ["SESSION"]),
+              int(os.environ["API_ID"]),
+              os.environ["API_HASH"]
+          )
+          client.connect()
+          try:
+              assert client.is_user_authorized()
+              channel = client.get_entity("germany_ukraina")
+              msg = client.send_message(
+                  channel,
+                  "Тест автоматической публикации",
+                  schedule=timedelta(hours=1)
+              )
+              queue = client.get_messages(
+                  channel, limit=None, scheduled=True
+              )
+              assert any(m.id == msg.id for m in queue)
+              print("SUCCESS: Message scheduled")
+          finally:
+              client.disconnect()
+          PY
