@@ -3,6 +3,8 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import gspread
+from telethon.sync import TelegramClient
+from telethon.sessions import StringSession
 from google.oauth2.service_account import Credentials
 
 tz = ZoneInfo("Europe/Berlin")
@@ -37,8 +39,16 @@ for row in sheet.get_all_records():
     except ValueError:
         print(f'ERROR: ID {row["ID"]} - invalid date/time')
 
-header = sheet.acell("G1").value
-assert header == "Telegram ID"
-sheet.update_acell("G1", header)
-assert sheet.acell("G1").value == header
-print("SUCCESS: Google Sheets write access")
+
+telegram = TelegramClient(
+    StringSession(os.environ["TELEGRAM_SESSION"]),
+    int(os.environ["TELEGRAM_API_ID"]),
+    os.environ["TELEGRAM_API_HASH"]
+)
+
+telegram.connect()
+try:
+    assert telegram.is_user_authorized()
+    print("SUCCESS: Telegram authorized")
+finally:
+    telegram.disconnect()
