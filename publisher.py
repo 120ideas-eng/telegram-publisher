@@ -75,6 +75,83 @@ telegram.connect()
 try:
     assert telegram.is_user_authorized()
 
+    # Сверяем уже запланированные сообщения с таблицей.
+    for number, row in enumerate(rows, start=2):
+        if row["Статус"] != "Запланировано" or not row["Telegram ID"]:
+            continue
+
+        try:
+            target = datetime.strptime(
+                f'{row["Дата"]} {row["Время"]}',
+                "%d.%m.%Y %H:%M:%S"
+            ).replace(tzinfo=tz)
+
+            if target <= datetime.now(tz):
+                print(f'REVIEW: ID {row["ID"]} - new time has passed')
+                continue
+
+            if not str(row["Текст"]).strip() or not row["Канал"]:
+                print(f'REVIEW: ID {row["ID"]} - missing text or channel')
+                continue
+
+            channel = telegram.get_entity(row["Канал"])
+            queue = telegram(
+                GetScheduledHistoryRequest(peer=channel, hash=0)
+            ).messages
+
+            matches = [
+                m for m in queue
+                if str(m.id) == str(row["Telegram ID"])
+            ]
+
+            if len(matches) != 1:
+                print(f'REVIEW: ID {row["ID"]} - scheduled message not found')
+                continue
+
+            message = matches[0]
+            text = str(row["Текст"])
+
+            if message.message == text and message.date == target:
+                continue
+
+            current = sheet.row_values(number)
+            expected = [
+                str(row[key]) for key in
+                ("ID", "Дата", "Время", "Текст",
+                 "Канал", "Статус", "Telegram ID")
+            ]
+
+            if current != expected[:len(current)]:
+                print(f'REVIEW: ID {row["ID"]} - row changed')
+                continue
+
+            from telethon.tl.functions.messages import EditMessageRequest
+
+            telegram(EditMessageRequest(
+                peer=channel,
+                id=message.id,
+                message=text,
+                schedule_date=target
+            ))
+
+            updated = telegram(
+                GetScheduledHistoryRequest(peer=channel, hash=0)
+            ).messages
+
+            if any(
+                m.id == message.id
+                and m.message == text
+                and m.date == target
+                for m in updated
+            ):
+                print(f'UPDATED: ID {row["ID"]}, Telegram ID {message.id}')
+            else:
+                print(f'REVIEW: ID {row["ID"]} - update not confirmed')
+
+        except Exception as exc:
+            print(f'ERROR: ID {row["ID"]} - {type(exc).__name__}: {exc}')
+
+
     for number, row in enumerate(rows, start=2):
         if row["Статус"] not in ("Готов", "Отправляется"):
             continue
@@ -165,3 +242,91 @@ try:
 
 finally:
     telegram.disconnect()
+
+
+# Сортировка выполняется после обработки всех публикаций.
+values = sheet.get_all_values()
+data = values[1:]
+
+if data:
+    if any(len(row) > 7 and row[7] for row in data):
+        print("REVIEW: sorting skipped - column H is not empty")
+    else:
+        def sort_key(item):
+            index, row = item
+            row = row + [""] * (7 - len(row))
+            status = row[5]
+
+            if status == "Запланировано":
+                group = 0
+            elif status in ("Готов", "Отправляется"):
+                group = 1
+            elif status in ("Опубликовано", "Опубликован"):
+                group = 3
+            else:
+                group = 2
+
+            try:
+                when = datetime.strptime(
+                    f"{row[1]} {row[2]}", "%d.%m.%Y %H:%M:%S"
+                )
+            except ValueError:
+                when = datetime.max
+
+            return group, when, index
+
+        order = sorted(enumerate(data), key=sort_key)
+        ranks = [0] * len(data)
+
+        for rank, (original_index, _) in enumerate(order, start=1):
+            ranks[original_index] = rank
+
+        helper_range = {
+            "sheetId": sheet.id,
+            "startRowIndex": 1,
+            "endRowIndex": len(data) + 1,
+            "startColumnIndex": 7,
+            "endColumnIndex": 8
+        }
+
+        sheet.spreadsheet.batch_update({
+            "requests": [
+                {
+                    "updateCells": {
+                        "range": helper_range,
+                        "rows": [
+                            {"values": [{"userEnteredValue": {
+                                "numberValue": rank
+                            }}]}
+                            for rank in ranks
+                        ],
+                        "fields": "userEnteredValue"
+                    }
+                },
+                {
+                    "sortRange": {
+                        "range": {
+                            "sheetId": sheet.id,
+                            "startRowIndex": 1,
+                            "endRowIndex": len(data) + 1,
+                            "startColumnIndex": 0,
+                            "endColumnIndex": sheet.col_count
+                        },
+                        "sortSpecs": [{
+                            "dimensionIndex": 7,
+                            "sortOrder": "ASCENDING"
+                        }]
+                    }
+                },
+                {
+                    "updateCells": {
+                        "range": helper_range,
+                        "rows": [
+                            {"values": [{}]} for _ in ranks
+                        ],
+                        "fields": "userEnteredValue"
+                    }
+                }
+            ]
+        })
+        print("SUCCESS: rows sorted")
