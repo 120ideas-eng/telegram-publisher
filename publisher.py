@@ -50,5 +50,8 @@ telegram.connect()
 try:
     assert telegram.is_user_authorized()
     print("SUCCESS: Telegram authorized")
+    channel = telegram.get_entity("germany_ukraina")
+    queue = telegram.get_messages(channel, limit=None, scheduled=True)
+    print(f"SUCCESS: Telegram queue accessible, messages: {len(queue)}")
 finally:
     telegram.disconnect()
