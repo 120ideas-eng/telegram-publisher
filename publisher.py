@@ -1,3 +1,4 @@
+from telethon.tl.functions.messages import GetScheduledHistoryRequest
 import time
 import os
 import json
@@ -100,9 +101,7 @@ try:
             continue
 
         channel = telegram.get_entity(row["Канал"])
-        queue = telegram.get_messages(
-            channel, limit=None, scheduled=True
-        )
+        queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
 
         print(f'CHECK: ID {row["ID"]}, target={scheduled.isoformat()}')
         for m in queue:
@@ -142,9 +141,7 @@ try:
                 parse_mode=None
             )
 
-        queue = telegram.get_messages(
-            channel, limit=None, scheduled=True
-        )
+        queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
 
         for attempt in range(10):
             matches = [
@@ -155,9 +152,7 @@ try:
                 message = matches[0]
                 break
             time.sleep(1)
-            queue = telegram.get_messages(
-                channel, limit=None, scheduled=True
-            )
+            queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
         else:
             print(f'REVIEW: ID {row["ID"]} - queue not confirmed')
             continue
