@@ -19,7 +19,22 @@ sheet = client.open_by_key(
     "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
 ).sheet1
 
-rows = sheet.get_all_records()
+rows = sheet.get_all_records(numericise_ignore=["all"])
+next_id = max(
+    (int(r["ID"]) for r in rows if str(r["ID"]).isdigit()),
+    default=0
+) + 1
+
+for number, row in enumerate(rows, start=2):
+    if not row["ID"] and str(row["Текст"]).strip():
+        if sheet.acell(f"A{number}").value:
+            raise RuntimeError("Row ID changed")
+        sheet.update_acell(f"A{number}", str(next_id))
+        assert sheet.acell(f"A{number}").value == str(next_id)
+        print(f"ASSIGNED ID: {next_id}")
+        next_id += 1
+
+rows = sheet.get_all_records(numericise_ignore=["all"])
 ids = [str(row["ID"]) for row in rows if row["ID"]]
 assert len(ids) == len(set(ids)), "Duplicate row IDs"
 
