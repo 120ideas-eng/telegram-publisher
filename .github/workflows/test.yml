@@ -54,4 +54,5 @@ jobs:
           print("SUCCESS: Google Sheets connected")
           print(f"Sheet: {worksheet.title}")
           print(f"Rows found: {len(rows)}")
+          print(f"Columns: {rows[0] if rows else []}")
           PY
