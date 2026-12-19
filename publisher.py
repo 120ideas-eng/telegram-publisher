@@ -103,9 +103,6 @@ try:
         channel = telegram.get_entity(row["Канал"])
         queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
 
-        print(f'CHECK: ID {row["ID"]}, target={scheduled.isoformat()}')
-        for m in queue:
-            print(f'QUEUE: ID={m.id}, date={m.date}, text={m.message!r}')
 
         matches = [
             m for m in queue
