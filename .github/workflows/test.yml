@@ -55,4 +55,6 @@ jobs:
           print(f"Sheet: {worksheet.title}")
           print(f"Rows found: {len(rows)}")
           print(f"Columns: {rows[0] if rows else []}")
+          for i, row in enumerate(rows[1:], 2):
+              print(f"ROW {i}: {row[:3]} | {row[4:]}")
           PY
