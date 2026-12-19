@@ -58,3 +58,7 @@ jobs:
           for i, row in enumerate(rows[1:], 2):
               print(f"ROW {i}: {row[:3]} | {row[4:]}")
           PY
+      - name: Test publisher
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python3 publisher.py
