@@ -87,7 +87,41 @@ try:
             ).replace(tzinfo=tz)
 
             if target <= datetime.now(tz):
-                print(f'REVIEW: ID {row["ID"]} - new time has passed')
+                # Сначала убеждаемся, что сообщения уже нет в отложке.
+                channel = telegram.get_entity(row["Канал"])
+                queue = telegram(
+                    GetScheduledHistoryRequest(peer=channel, hash=0)
+                ).messages
+
+                if any(str(m.id) == str(row["Telegram ID"]) for m in queue):
+                    print(f'REVIEW: ID {row["ID"]} - still scheduled')
+                    continue
+
+                # Ищем единственное совпадение среди последних сообщений.
+                text = str(row["Текст"]).rstrip()
+                matches = [
+                    m for m in telegram.iter_messages(channel, limit=200)
+                    if (m.message or "").rstrip() == text
+                    and abs((m.date - target).total_seconds()) <= 120
+                ]
+
+                if len(matches) != 1:
+                    print(f'REVIEW: ID {row["ID"]} - publication not confirmed')
+                    continue
+
+                current = sheet.row_values(number)
+                expected = [
+                    str(row[key]) for key in
+                    ("ID", "Дата", "Время", "Текст",
+                     "Канал", "Статус", "Telegram ID")
+                ]
+
+                if current != expected[:len(current)]:
+                    print(f'REVIEW: ID {row["ID"]} - row changed')
+                    continue
+
+                sheet.update_acell(f"F{number}", "Опубликовано")
+                print(f'PUBLISHED: ID {row["ID"]}')
                 continue
 
             if not str(row["Текст"]).strip() or not row["Канал"]:
