@@ -1,3 +1,4 @@
+import time
 import os
 import json
 from datetime import datetime
@@ -121,7 +122,8 @@ try:
 
         if row["Статус"] == "Отправляется":
             if len(matches) != 1:
-                raise RuntimeError("Previous send requires reconciliation")
+                print(f'REVIEW: ID {row["ID"]} - previous send unconfirmed')
+                continue
             message = matches[0]
         else:
             if matches:
@@ -140,7 +142,21 @@ try:
             channel, limit=None, scheduled=True
         )
 
-        assert any(m.id == message.id for m in queue)
+        for attempt in range(10):
+            matches = [
+                m for m in queue
+                if m.message == content and m.date == scheduled
+            ]
+            if len(matches) == 1:
+                message = matches[0]
+                break
+            time.sleep(1)
+            queue = telegram.get_messages(
+                channel, limit=None, scheduled=True
+            )
+        else:
+            print(f'REVIEW: ID {row["ID"]} - queue not confirmed')
+            continue
         assert str(sheet.acell(f"A{number}").value) == str(row["ID"])
 
         sheet.update(
