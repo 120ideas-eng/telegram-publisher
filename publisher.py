@@ -36,3 +36,9 @@ for row in sheet.get_all_records():
 
     except ValueError:
         print(f'ERROR: ID {row["ID"]} - invalid date/time')
+
+header = sheet.acell("G1").value
+assert header == "Telegram ID"
+sheet.update_acell("G1", header)
+assert sheet.acell("G1").value == header
+print("SUCCESS: Google Sheets write access")
