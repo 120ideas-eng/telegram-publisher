@@ -32,6 +32,25 @@ for number, row in enumerate(rows, start=2):
             assert sheet.acell(f"F{number}").value == "Черновик"
             print(f"DEFAULT DRAFT: row {number}")
 
+    if (
+        row["Статус"] in ("", "Черновик")
+        and not row["Telegram ID"]
+        and all(str(row[k]).strip() for k in
+                ("Дата", "Время", "Текст", "Канал"))
+    ):
+        try:
+            dt = datetime.strptime(
+                f'{row["Дата"]} {row["Время"]}',
+                "%d.%m.%Y %H:%M:%S"
+            ).replace(tzinfo=tz)
+        except ValueError:
+            dt = None
+
+        if dt and dt > datetime.now(tz):
+            sheet.update_acell(f"F{number}", "Готов")
+            assert sheet.acell(f"F{number}").value == "Готов"
+            print(f"AUTO READY: row {number}")
+
     if not row["ID"] and str(row["Текст"]).strip():
         if sheet.acell(f"A{number}").value:
             raise RuntimeError("Row ID changed")
