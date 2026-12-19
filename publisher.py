@@ -104,6 +104,10 @@ try:
             channel, limit=None, scheduled=True
         )
 
+        print(f'CHECK: ID {row["ID"]}, target={scheduled.isoformat()}')
+        for m in queue:
+            print(f'QUEUE: ID={m.id}, date={m.date}, text={m.message!r}')
+
         matches = [
             m for m in queue
             if m.message == content
