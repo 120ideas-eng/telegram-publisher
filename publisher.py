@@ -26,6 +26,12 @@ next_id = max(
 ) + 1
 
 for number, row in enumerate(rows, start=2):
+    if str(row["Текст"]).strip() and not row["Статус"] and not row["Telegram ID"]:
+        if not sheet.acell(f"F{number}").value:
+            sheet.update_acell(f"F{number}", "Черновик")
+            assert sheet.acell(f"F{number}").value == "Черновик"
+            print(f"DEFAULT DRAFT: row {number}")
+
     if not row["ID"] and str(row["Текст"]).strip():
         if sheet.acell(f"A{number}").value:
             raise RuntimeError("Row ID changed")
