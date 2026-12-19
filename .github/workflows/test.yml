@@ -1,3 +1,4 @@
+
 name: Telegram Test
 
 on:
@@ -10,41 +11,47 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    steps:
-      - name: Install Telethon
-        run: python3 -m pip install telethon==1.46.0
 
-      - name: Schedule message
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt
+
+      - name: Check Google Sheets connection
         env:
-          API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
           python3 - <<'PY'
           import os
-          from datetime import timedelta
-          from telethon.sync import TelegramClient
-          from telethon.sessions import StringSession
+          import json
+          import gspread
+          from google.oauth2.service_account import Credentials
 
-          client = TelegramClient(
-              StringSession(os.environ["SESSION"]),
-              int(os.environ["API_ID"]),
-              os.environ["API_HASH"]
+          service_account_info = json.loads(
+              os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]
           )
-          client.connect()
-          try:
-              assert client.is_user_authorized()
-              channel = client.get_entity("germany_ukraina")
-              msg = client.send_message(
-                  channel,
-                  "Тест автоматической публикации",
-                  schedule=timedelta(hours=1)
-              )
-              queue = client.get_messages(
-                  channel, limit=None, scheduled=True
-              )
-              assert any(m.id == msg.id for m in queue)
-              print("SUCCESS: Message scheduled")
-          finally:
-              client.disconnect()
+
+          scopes = [
+              "https://www.googleapis.com/auth/spreadsheets"
+          ]
+
+          credentials = Credentials.from_service_account_info(
+              service_account_info,
+              scopes=scopes
+          )
+
+          client = gspread.authorize(credentials)
+
+          spreadsheet = client.open_by_key(
+              "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
+          )
+
+          worksheet = spreadsheet.sheet1
+          rows = worksheet.get_all_values()
+
+          print("SUCCESS: Google Sheets connected")
+          print(f"Sheet: {worksheet.title}")
+          print(f"Rows found: {len(rows)}")
           PY
