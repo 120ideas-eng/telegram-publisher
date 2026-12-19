@@ -307,7 +307,18 @@ if data:
             except ValueError:
                 when = datetime.max
 
-            return group, when, index
+            timestamp = (
+                when.toordinal() * 86400
+                + when.hour * 3600
+                + when.minute * 60
+                + when.second
+            )
+            return (
+                group,
+                when == datetime.max,
+                -timestamp if group == 3 else timestamp,
+                index
+            )
 
         order = sorted(enumerate(data), key=sort_key)
         ranks = [0] * len(data)
