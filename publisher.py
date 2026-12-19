@@ -111,7 +111,7 @@ try:
             message = matches[0]
             text = str(row["Текст"])
 
-            if message.message == text and message.date == target:
+            if (message.message or "").rstrip() == text.rstrip() and message.date == target:
                 continue
 
             current = sheet.row_values(number)
@@ -140,7 +140,7 @@ try:
 
             if any(
                 m.id == message.id
-                and m.message == text
+                and (m.message or "").rstrip() == text.rstrip()
                 and m.date == target
                 for m in updated
             ):
