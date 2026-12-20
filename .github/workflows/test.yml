@@ -1,74 +1,151 @@
-
 name: Telegram Test
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: telegram-publisher
+  group: channels-read-only-check
   cancel-in-progress: false
 
 jobs:
-  test:
+  check-channels:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      - name: Check Google Sheets connection
+      - name: Check channels and duplicates
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: |
-          python3 - <<'PY'
-          import os
-          import json
-          import gspread
-          from google.oauth2.service_account import Credentials
-
-          service_account_info = json.loads(
-              os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]
-          )
-
-          scopes = [
-              "https://www.googleapis.com/auth/spreadsheets"
-          ]
-
-          credentials = Credentials.from_service_account_info(
-              service_account_info,
-              scopes=scopes
-          )
-
-          client = gspread.authorize(credentials)
-
-          spreadsheet = client.open_by_key(
-              "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
-          )
-
-          worksheet = spreadsheet.sheet1
-          rows = worksheet.get_all_values()
-
-          print("SUCCESS: Google Sheets connected")
-          print(f"Sheet: {worksheet.title}")
-          print(f"Rows found: {len(rows)}")
-          print(f"Columns: {rows[0] if rows else []}")
-          for i, row in enumerate(rows[1:], 2):
-              print(f"ROW {i}: {row[:3]} | {row[4:7]}")
-          PY
-      - name: Test publisher
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
-        run: python3 publisher.py
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.functions.messages import GetScheduledHistoryRequest
+
+          channels = [
+              "@myBerlin_online",
+              "@HorizontHilfe",
+              "@nalogi_de",
+              "@saldo_de",
+              "@BerlinTour",
+              "@De_Ua_live",
+              "@BerlinFood",
+          ]
+
+          destinations = {
+              **{str(i): "@nalogi_de" for i in range(34, 41)},
+              **{str(i): "@saldo_de" for i in range(42, 50)},
+              "50": "@HorizontHilfe",
+              "51": "@HorizontHilfe",
+          }
+
+          credentials = Credentials.from_service_account_info(
+              json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),
+              scopes=["https://www.googleapis.com/auth/spreadsheets"],
+          )
+          sheet = gspread.authorize(credentials).open_by_key(
+              "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
+          ).worksheet("Лист1")
+          rows = sheet.get_all_records(numericise_ignore=["all"])
+
+          client = TelegramClient(
+              StringSession(os.environ["TELEGRAM_SESSION"]),
+              int(os.environ["TELEGRAM_API_ID"]),
+              os.environ["TELEGRAM_API_HASH"],
+          )
+
+          client.connect()
+          try:
+              if not client.is_user_authorized():
+                  raise SystemExit("ERROR: аккаунт Telegram не авторизован")
+
+              checked = {}
+
+              for handle in channels:
+                  try:
+                      peer = client.get_entity(handle)
+                  except Exception as exc:
+                      print(f"КАНАЛ {handle}: НЕ НАЙДЕН – {type(exc).__name__}")
+                      continue
+
+                  rights = getattr(peer, "admin_rights", None)
+                  print(
+                      f"КАНАЛ {handle}: найден; "
+                      f"владелец={bool(getattr(peer, 'creator', False))}; "
+                      f"админ={bool(rights)}; "
+                      f"право_публикации={getattr(rights, 'post_messages', None)}; "
+                      f"тип_канал={bool(getattr(peer, 'broadcast', False))}"
+                  )
+
+                  try:
+                      queue = client(
+                          GetScheduledHistoryRequest(peer=peer, hash=0)
+                      ).messages
+                  except Exception as exc:
+                      queue = None
+                      print(f"ОТЛОЖКА {handle}: НЕ ПРОВЕРЕНА – {type(exc).__name__}")
+
+                  try:
+                      recent = list(client.iter_messages(peer, limit=200))
+                  except Exception as exc:
+                      recent = None
+                      print(f"ПУБЛИКАЦИИ {handle}: НЕ ПРОВЕРЕНЫ – {type(exc).__name__}")
+
+                  checked[handle] = (queue, recent)
+
+              for post_id, handle in destinations.items():
+                  matching_rows = [
+                      row for row in rows
+                      if str(row.get("ID", "")) == post_id
+                  ]
+
+                  if len(matching_rows) != 1:
+                      print(f"ПОСТ {post_id}: строк найдено {len(matching_rows)}")
+                      continue
+
+                  row = matching_rows[0]
+                  text = str(row.get("Текст", "")).rstrip()
+
+                  if not text:
+                      print(f"ПОСТ {post_id}: текст пустой")
+                      continue
+
+                  queue, recent = checked.get(handle, (None, None))
+                  queued = (
+                      "не проверено" if queue is None else
+                      sum((m.message or "").rstrip() == text for m in queue)
+                  )
+                  published = (
+                      "не проверено" if recent is None else
+                      sum((m.message or "").rstrip() == text for m in recent)
+                  )
+
+                  print(
+                      f"ПОСТ {post_id} -> {handle}; "
+                      f"статус={row.get('Статус', '')}; "
+                      f"совпадений_в_отложке={queued}; "
+                      f"совпадений_среди_200_последних={published}"
+                  )
+          finally:
+              client.disconnect()
+          PY
