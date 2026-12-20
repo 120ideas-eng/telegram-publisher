@@ -54,7 +54,7 @@ jobs:
               "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
           )
 
-          worksheet = spreadsheet.sheet1
+          worksheet = spreadsheet.get_worksheet_by_id(0)
           rows = worksheet.get_all_values()
 
           print("SUCCESS: Google Sheets connected")

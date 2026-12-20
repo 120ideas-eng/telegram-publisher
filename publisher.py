@@ -20,7 +20,7 @@ credentials = Credentials.from_service_account_info(
 client = gspread.authorize(credentials)
 sheet = client.open_by_key(
     "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
-).sheet1
+).get_worksheet_by_id(0)
 
 rows = sheet.get_all_records(numericise_ignore=["all"])
 next_id = max(
