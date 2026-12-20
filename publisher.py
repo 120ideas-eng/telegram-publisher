@@ -1,4 +1,55 @@
 from photo_drive import find_photo_by_url
+from rich_text import entity_specs, read_cell, canonical
+from telethon.tl.types import (
+    MessageEntityBold, MessageEntityItalic, MessageEntityUnderline,
+    MessageEntityStrike, MessageEntityTextUrl,
+)
+
+ROUTES = {
+    0: "germany_ukraina",
+    840001: "myBerlin_online",
+    840002: "HorizontHilfe",
+    840003: "nalogi_de",
+    840004: "saldo_de",
+    840005: "BerlinTour",
+    840006: "De_Ua_live",
+    840007: "BerlinFood",
+}
+
+
+def entities_for(sheet, number, text):
+    specs = entity_specs(read_cell(sheet, number), text)
+    types = {
+        "bold": MessageEntityBold,
+        "italic": MessageEntityItalic,
+        "underline": MessageEntityUnderline,
+        "strike": MessageEntityStrike,
+    }
+    result = []
+    for kind, offset, length, url in specs:
+        if kind == "link":
+            result.append(MessageEntityTextUrl(offset, length, url))
+        else:
+            result.append(types[kind](offset, length))
+    return result
+
+
+def entity_signature(entities):
+    kinds = {
+        MessageEntityBold: "bold",
+        MessageEntityItalic: "italic",
+        MessageEntityUnderline: "underline",
+        MessageEntityStrike: "strike",
+        MessageEntityTextUrl: "link",
+    }
+    return canonical([
+        (kinds[type(item)], item.offset, item.length, getattr(item, "url", ""))
+        for item in (entities or []) if type(item) in kinds
+    ])
+
+
+def formatting_matches(message, desired):
+    return entity_signature(getattr(message, "entities", None)) == entity_signature(desired)
 from telethon.tl.functions.messages import GetScheduledHistoryRequest
 import time
 import os
@@ -9,6 +60,29 @@ import gspread
 from telethon.sync import TelegramClient
 from telethon.sessions import StringSession
 from google.oauth2.service_account import Credentials
+from gspread.exceptions import APIError
+
+
+class LimitedHTTPClient(gspread.HTTPClient):
+    """Pace Sheets requests and retry only explicit quota responses."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._last_request_at = 0.0
+
+    def request(self, *args, **kwargs):
+        for attempt in range(5):
+            delay = 1.6 - (time.monotonic() - self._last_request_at)
+            if delay > 0:
+                time.sleep(delay)
+            self._last_request_at = time.monotonic()
+            try:
+                return super().request(*args, **kwargs)
+            except APIError as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status != 429 or attempt == 4:
+                    raise
+                time.sleep(min(2 ** (attempt + 1), 30))
+
 
 tz = ZoneInfo("Europe/Berlin")
 
@@ -17,18 +91,61 @@ credentials = Credentials.from_service_account_info(
     scopes=["https://www.googleapis.com/auth/spreadsheets"]
 )
 
-client = gspread.authorize(credentials)
+client = gspread.authorize(credentials, http_client=LimitedHTTPClient)
+sheet_id = int(os.environ.get("PUBLISHER_SHEET_ID", "0"))
+if sheet_id not in ROUTES:
+    raise SystemExit("Unknown worksheet ID")
 sheet = client.open_by_key(
     "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
-).get_worksheet_by_id(0)
+).get_worksheet_by_id(sheet_id)
+print(f"WORKSHEET: {sheet.title}")
 
 rows = sheet.get_all_records(numericise_ignore=["all"])
+expected_channel = ROUTES[sheet_id].lower()
+for row in rows:
+    channel = str(row.get("Канал", "") or "").strip().lstrip("@").lower()
+    if str(row.get("Текст", "") or "").strip() and channel and channel != expected_channel:
+        raise RuntimeError("Worksheet has a mismatched channel")
+ids_before = [str(row["ID"]) for row in rows if row.get("ID")]
+if len(ids_before) != len(set(ids_before)):
+    raise RuntimeError("Duplicate row IDs")
+
+# For real channels, check rights before any table writes.
+if sheet_id != 0 and any(str(row.get("Текст", "") or "").strip() for row in rows):
+    preflight = TelegramClient(
+        StringSession(os.environ["TELEGRAM_SESSION"]),
+        int(os.environ["TELEGRAM_API_ID"]),
+        os.environ["TELEGRAM_API_HASH"],
+    )
+    preflight.connect()
+    try:
+        if not preflight.is_user_authorized():
+            raise RuntimeError("Telegram session is not authorized")
+        peer = preflight.get_entity(ROUTES[sheet_id])
+        permission = preflight.get_permissions(peer, "me")
+        rights = getattr(permission.participant, "admin_rights", None)
+        if not (permission.is_creator or (
+            permission.is_admin and bool(getattr(rights, "post_messages", False))
+        )):
+            raise RuntimeError("No channel publishing permission")
+    finally:
+        preflight.disconnect()
 next_id = max(
     (int(r["ID"]) for r in rows if str(r["ID"]).isdigit()),
     default=0
 ) + 1
 
 for number, row in enumerate(rows, start=2):
+    if sheet_id != 0 and str(row.get("Текст", "") or "").strip():
+        current = sheet.row_values(number)
+        current += [""] * max(0, 9 - len(current))
+        expected = [str(row.get(key, "") or "") for key in (
+            "ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID",
+            "Служебное", "Ссылка на картинку",
+        )]
+        if current[:7] != expected[:7] or current[8] != expected[8]:
+            print(f"REVIEW: row {number} - changed before preparation")
+            continue
     if str(row["Текст"]).strip() and not row["Статус"] and not row["Telegram ID"]:
         if not sheet.acell(f"F{number}").value:
             sheet.update_acell(f"F{number}", "Черновик")
@@ -36,7 +153,8 @@ for number, row in enumerate(rows, start=2):
             print(f"DEFAULT DRAFT: row {number}")
 
     if (
-        row["Статус"] in ("", "Черновик")
+        sheet_id == 0
+        and row["Статус"] in ("", "Черновик")
         and not row["Telegram ID"]
         and all(str(row[k]).strip() for k in
                 ("Дата", "Время", "Текст", "Канал"))
@@ -145,6 +263,7 @@ try:
 
             message = matches[0]
             text = str(row["Текст"])
+            desired_entities = entities_for(sheet, number, text) if sheet_id != 0 else None
 
             photo_link = str(row.get("Ссылка на картинку", "")).strip()
 
@@ -181,6 +300,7 @@ try:
                     file=photo,
                     schedule=target,
                     parse_mode=None,
+                    formatting_entities=desired_entities,
                 )
 
                 updated = telegram(
@@ -193,6 +313,7 @@ try:
                     and m.photo
                     and (m.message or "").rstrip() == text.rstrip()
                     and m.date == target
+                    and (sheet_id == 0 or formatting_matches(m, desired_entities))
                 ]
 
                 if len(confirmed) == 1:
@@ -204,7 +325,9 @@ try:
             if photo_link and message.photo:
                 print(f'REVIEW: ID {row["ID"]} - existing photo source unverified')
 
-            if (message.message or "").rstrip() == text.rstrip() and message.date == target:
+            if ((message.message or "").rstrip() == text.rstrip()
+                and message.date == target
+                and (sheet_id == 0 or formatting_matches(message, desired_entities))):
                 continue
 
             current = sheet.row_values(number)[:7]
@@ -224,7 +347,8 @@ try:
                 peer=channel,
                 id=message.id,
                 message=text,
-                schedule_date=target
+                schedule_date=target,
+                entities=desired_entities,
             ))
 
             updated = telegram(
@@ -235,6 +359,7 @@ try:
                 m.id == message.id
                 and (m.message or "").rstrip() == text.rstrip()
                 and m.date == target
+                and (sheet_id == 0 or formatting_matches(m, desired_entities))
                 for m in updated
             ):
                 print(f'UPDATED: ID {row["ID"]}, Telegram ID {message.id}')
@@ -242,7 +367,7 @@ try:
                 print(f'REVIEW: ID {row["ID"]} - update not confirmed')
 
         except Exception as exc:
-            print(f'ERROR: ID {row["ID"]} - {type(exc).__name__}: {exc}')
+            print(f'ERROR: ID {row["ID"]} - {type(exc).__name__}')
 
 
     for number, row in enumerate(rows, start=2):
@@ -268,6 +393,16 @@ try:
         content = str(row["Текст"])
         if not content.strip() or not row["Канал"] or not row["ID"]:
             print(f'ERROR: row {number} - missing data')
+            continue
+
+        try:
+            desired_entities = entities_for(sheet, number, content) if sheet_id != 0 else None
+        except Exception as exc:
+            print(f'REVIEW: ID {row["ID"]} - formatting lookup failed: {type(exc).__name__}')
+            continue
+
+        if sheet_id != 0 and not str(row.get("Ссылка на картинку", "") or "").strip():
+            print(f'REVIEW: ID {row["ID"]} - missing image link')
             continue
 
         try:
@@ -298,16 +433,38 @@ try:
             raise RuntimeError("Row changed during processing")
 
         if len(matches) > 1:
-            raise RuntimeError("Ambiguous Telegram queue match")
+            print(f'REVIEW: ID {row["ID"]} - ambiguous Telegram queue match')
+            continue
 
         if row["Статус"] == "Отправляется":
-            if len(matches) != 1 or bool(matches[0].photo) != (photo is not None):
+            if (len(matches) != 1 or bool(matches[0].photo) != (photo is not None)
+                or (sheet_id != 0 and not formatting_matches(matches[0], desired_entities))):
                 print(f'REVIEW: ID {row["ID"]} - previous send unconfirmed')
                 continue
             message = matches[0]
         else:
             if matches:
-                raise RuntimeError("Existing matching message requires review")
+                print(f'REVIEW: ID {row["ID"]} - matching queued message')
+                continue
+            if sheet_id != 0:
+                if any((m.message or "").rstrip() == content.rstrip() for m in queue):
+                    print(f'REVIEW: ID {row["ID"]} - matching queued text')
+                    continue
+                if any((m.message or "").rstrip() == content.rstrip()
+                       for m in telegram.iter_messages(channel, limit=200)):
+                    print(f'REVIEW: ID {row["ID"]} - matching published text')
+                    continue
+                # Re-read the complete cell after duplicate checks to catch edits.
+                if entity_signature(entities_for(sheet, number, content)) != entity_signature(desired_entities):
+                    print(f'REVIEW: ID {row["ID"]} - formatting changed')
+                    continue
+                if str(sheet.acell(f"I{number}").value or "").strip() != str(row.get("Ссылка на картинку", "") or "").strip():
+                    print(f'REVIEW: ID {row["ID"]} - image link changed')
+                    continue
+                if sheet.row_values(number)[:7] != [str(row[key]) for key in (
+                    "ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID"
+                )][:len(sheet.row_values(number)[:7])]:
+                    raise RuntimeError("Row changed before sending")
 
             sheet.update_acell(f"F{number}", "Отправляется")
 
@@ -316,7 +473,8 @@ try:
                 content,
                 file=photo,
                 schedule=scheduled,
-                parse_mode=None
+                parse_mode=None,
+                formatting_entities=desired_entities,
             )
 
         queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
@@ -326,6 +484,7 @@ try:
                 m for m in queue
                 if m.message == content and m.date == scheduled
                 and bool(m.photo) == (photo is not None)
+                and (sheet_id == 0 or formatting_matches(m, desired_entities))
             ]
             if len(matches) == 1:
                 message = matches[0]
