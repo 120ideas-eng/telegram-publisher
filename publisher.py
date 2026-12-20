@@ -1,3 +1,4 @@
+from photo_drive import find_photo
 from telethon.tl.functions.messages import GetScheduledHistoryRequest
 import time
 import os
@@ -211,6 +212,12 @@ try:
             print(f'ERROR: row {number} - missing data')
             continue
 
+        try:
+            photo = find_photo(row["ID"])
+        except Exception as exc:
+            print(f'REVIEW: ID {row["ID"]} - image lookup failed: {type(exc).__name__}')
+            continue
+
         channel = telegram.get_entity(row["Канал"])
         queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
 
@@ -232,7 +239,7 @@ try:
             raise RuntimeError("Ambiguous Telegram queue match")
 
         if row["Статус"] == "Отправляется":
-            if len(matches) != 1:
+            if len(matches) != 1 or bool(matches[0].photo) != (photo is not None):
                 print(f'REVIEW: ID {row["ID"]} - previous send unconfirmed')
                 continue
             message = matches[0]
@@ -245,6 +252,7 @@ try:
             message = telegram.send_message(
                 channel,
                 content,
+                file=photo,
                 schedule=scheduled,
                 parse_mode=None
             )
@@ -255,6 +263,7 @@ try:
             matches = [
                 m for m in queue
                 if m.message == content and m.date == scheduled
+                and bool(m.photo) == (photo is not None)
             ]
             if len(matches) == 1:
                 message = matches[0]

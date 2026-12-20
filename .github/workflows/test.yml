@@ -1,73 +1,45 @@
-
 name: Telegram Test
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/5 * * * *"
-
-permissions:
-  contents: read
-
-concurrency:
-  group: telegram-publisher
-  cancel-in-progress: false
 
 jobs:
-  test:
+  check-photo:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      - name: Check Google Sheets connection
+      - name: Check Drive images
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
         run: |
-          python3 - <<'PY'
-          import os
-          import json
-          import gspread
-          from google.oauth2.service_account import Credentials
+          python - <<'PY'
+          from photo_drive import find_photo
 
-          service_account_info = json.loads(
-              os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]
-          )
+          failed = False
+          try:
+              for post_id in ("24", "28", "30", "33"):
+                  photo = find_photo(post_id)
+                  if photo:
+                      print(f"OK: {post_id}.jpg, {len(photo.getvalue())} bytes")
+                  else:
+                      print(f"NOT FOUND: {post_id}.jpg")
+                      failed = True
+          except Exception as exc:
+              print(f"DRIVE ERROR: {type(exc).__name__}")
+              response = getattr(exc, "response", None)
+              if response is not None:
+                  print(f"HTTP STATUS: {response.status_code}")
+              failed = True
 
-          scopes = [
-              "https://www.googleapis.com/auth/spreadsheets"
-          ]
-
-          credentials = Credentials.from_service_account_info(
-              service_account_info,
-              scopes=scopes
-          )
-
-          client = gspread.authorize(credentials)
-
-          spreadsheet = client.open_by_key(
-              "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
-          )
-
-          worksheet = spreadsheet.sheet1
-          rows = worksheet.get_all_values()
-
-          print("SUCCESS: Google Sheets connected")
-          print(f"Sheet: {worksheet.title}")
-          print(f"Rows found: {len(rows)}")
-          print(f"Columns: {rows[0] if rows else []}")
-          for i, row in enumerate(rows[1:], 2):
-              print(f"ROW {i}: {row[:3]} | {row[4:]}")
+          if failed:
+              raise SystemExit(1)
           PY
-      - name: Test publisher
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
-        run: python3 publisher.py
