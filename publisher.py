@@ -1,4 +1,4 @@
-from photo_drive import find_photo
+from photo_drive import find_photo_by_url
 from telethon.tl.functions.messages import GetScheduledHistoryRequest
 import time
 import os
@@ -110,7 +110,7 @@ try:
                     print(f'REVIEW: ID {row["ID"]} - publication not confirmed')
                     continue
 
-                current = sheet.row_values(number)
+                current = sheet.row_values(number)[:7]
                 expected = [
                     str(row[key]) for key in
                     ("ID", "Дата", "Время", "Текст",
@@ -146,10 +146,68 @@ try:
             message = matches[0]
             text = str(row["Текст"])
 
+            photo_link = str(row.get("Ссылка на картинку", "")).strip()
+
+            if photo_link and not message.photo:
+                if message.media:
+                    print(f'REVIEW: ID {row["ID"]} - existing media')
+                    continue
+
+                current = sheet.row_values(number)[:7]
+                expected = [
+                    str(row[key]) for key in
+                    ("ID", "Дата", "Время", "Текст",
+                     "Канал", "Статус", "Telegram ID")
+                ]
+
+                if current != expected[:len(current)]:
+                    print(f'REVIEW: ID {row["ID"]} - row changed')
+                    continue
+
+                if str(sheet.acell(f"I{number}").value or "").strip() != photo_link:
+                    print(f'REVIEW: ID {row["ID"]} - image link changed')
+                    continue
+
+                if len(text.encode("utf-16-le")) // 2 > 1024:
+                    print(f'REVIEW: ID {row["ID"]} - caption too long')
+                    continue
+
+                photo = find_photo_by_url(photo_link)
+
+                telegram.edit_message(
+                    channel,
+                    message,
+                    text=text,
+                    file=photo,
+                    schedule=target,
+                    parse_mode=None,
+                )
+
+                updated = telegram(
+                    GetScheduledHistoryRequest(peer=channel, hash=0)
+                ).messages
+
+                confirmed = [
+                    m for m in updated
+                    if m.id == message.id
+                    and m.photo
+                    and (m.message or "").rstrip() == text.rstrip()
+                    and m.date == target
+                ]
+
+                if len(confirmed) == 1:
+                    print(f'PHOTO ATTACHED: ID {row["ID"]}')
+                else:
+                    print(f'REVIEW: ID {row["ID"]} - photo not confirmed')
+                continue
+
+            if photo_link and message.photo:
+                print(f'REVIEW: ID {row["ID"]} - existing photo source unverified')
+
             if (message.message or "").rstrip() == text.rstrip() and message.date == target:
                 continue
 
-            current = sheet.row_values(number)
+            current = sheet.row_values(number)[:7]
             expected = [
                 str(row[key]) for key in
                 ("ID", "Дата", "Время", "Текст",
@@ -213,9 +271,13 @@ try:
             continue
 
         try:
-            photo = find_photo(row["ID"])
+            photo = find_photo_by_url(row.get("Ссылка на картинку", ""))
         except Exception as exc:
             print(f'REVIEW: ID {row["ID"]} - image lookup failed: {type(exc).__name__}')
+            continue
+
+        if photo is not None and len(content.encode("utf-16-le")) // 2 > 1024:
+            print(f'REVIEW: ID {row["ID"]} - caption too long')
             continue
 
         channel = telegram.get_entity(row["Канал"])
@@ -228,11 +290,11 @@ try:
             and m.date == scheduled
         ]
 
-        if sheet.row_values(number) != [
+        if sheet.row_values(number)[:7] != [
             str(row[key]) for key in
             ("ID", "Дата", "Время", "Текст",
              "Канал", "Статус", "Telegram ID")
-        ][:len(sheet.row_values(number))]:
+        ][:len(sheet.row_values(number)[:7])]:
             raise RuntimeError("Row changed during processing")
 
         if len(matches) > 1:

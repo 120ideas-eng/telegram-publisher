@@ -3,13 +3,13 @@ name: Telegram Test
 on:
   workflow_dispatch:
 
-concurrency:
-  group: telegram-publisher
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
-  attach-photo:
+  check-links:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -20,117 +20,69 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Attach photo to scheduled post 24
+      - name: Check real image link and table
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
         run: |
           python - <<'PY'
           import json
           import os
-          from datetime import datetime, timedelta
-          from zoneinfo import ZoneInfo
 
           import gspread
+          from google.auth.transport.requests import AuthorizedSession
           from google.oauth2.service_account import Credentials
-          from telethon.sync import TelegramClient
-          from telethon.sessions import StringSession
-          from telethon.tl.functions.messages import GetScheduledHistoryRequest
-          from photo_drive import find_photo
+          from photo_drive import find_photo_by_url
 
-          credentials = Credentials.from_service_account_info(
-              json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),
+          info = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+
+          drive_credentials = Credentials.from_service_account_info(
+              info,
+              scopes=["https://www.googleapis.com/auth/drive.readonly"],
+          )
+          session = AuthorizedSession(drive_credentials)
+
+          folder = os.environ["PHOTO_FOLDER_ID"]
+          response = session.get(
+              "https://www.googleapis.com/drive/v3/files",
+              params={
+                  "q": (
+                      f"'{folder}' in parents and "
+                      "name = '24.jpg' and trashed = false"
+                  ),
+                  "fields": "files(id,name)",
+              },
+              timeout=30,
+          )
+          response.raise_for_status()
+          files = response.json().get("files", [])
+
+          if len(files) != 1:
+              raise SystemExit("ERROR: 24.jpg найден неоднозначно")
+
+          link = f"https://drive.google.com/file/d/{files[0]['id']}/view"
+          photo = find_photo_by_url(link)
+
+          if not photo or not photo.getvalue():
+              raise SystemExit("ERROR: картинка по ссылке не прочитана")
+
+          print("OK: настоящая ссылка открывает картинку")
+
+          sheet_credentials = Credentials.from_service_account_info(
+              info,
               scopes=["https://www.googleapis.com/auth/spreadsheets"],
           )
-          sheet = gspread.authorize(credentials).open_by_key(
+          sheet = gspread.authorize(sheet_credentials).open_by_key(
               "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
           ).sheet1
 
-          rows = [
-              row for row in sheet.get_all_records(numericise_ignore=["all"])
-              if str(row["ID"]) == "24"
-          ]
+          headers = sheet.row_values(1)
+          if len(headers) < 9 or headers[8] != "Ссылка на картинку":
+              raise SystemExit("ERROR: столбец ссылки не найден")
 
-          if len(rows) != 1:
-              raise SystemExit("ERROR: публикация 24 найдена неоднозначно")
+          rows = sheet.get_all_records(numericise_ignore=["all"])
+          if not rows:
+              raise SystemExit("ERROR: таблица пуста")
 
-          row = rows[0]
-
-          if (
-              row["Статус"] != "Запланировано"
-              or str(row["Telegram ID"]) != "25"
-              or row["Канал"] != "germany_ukraina"
-          ):
-              raise SystemExit("ERROR: статус, канал или Telegram ID изменились")
-
-          target = datetime.strptime(
-              f'{row["Дата"]} {row["Время"]}', "%d.%m.%Y %H:%M:%S"
-          ).replace(tzinfo=ZoneInfo("Europe/Berlin"))
-
-          if target <= datetime.now(ZoneInfo("Europe/Berlin")) + timedelta(minutes=5):
-              raise SystemExit("ERROR: до публикации осталось меньше пяти минут")
-
-          text = str(row["Текст"])
-          photo = find_photo("24")
-
-          if photo is None:
-              raise SystemExit("ERROR: 24.jpg не найден")
-
-          client = TelegramClient(
-              StringSession(os.environ["TELEGRAM_SESSION"]),
-              int(os.environ["TELEGRAM_API_ID"]),
-              os.environ["TELEGRAM_API_HASH"],
-          )
-
-          with client:
-              if not client.is_user_authorized():
-                  raise SystemExit("ERROR: Telegram не авторизован")
-
-              channel = client.get_entity(row["Канал"])
-              queue = client(
-                  GetScheduledHistoryRequest(peer=channel, hash=0)
-              ).messages
-
-              matches = [m for m in queue if str(m.id) == "25"]
-              if len(matches) != 1:
-                  raise SystemExit("ERROR: сообщение 25 не найдено однозначно")
-
-              message = matches[0]
-              if (message.message or "").rstrip() != text.rstrip():
-                  raise SystemExit("ERROR: текст в Telegram отличается от таблицы")
-
-              if message.date != target:
-                  raise SystemExit("ERROR: время в Telegram отличается от таблицы")
-
-              if not message.photo:
-                  if message.media:
-                      raise SystemExit("ERROR: у сообщения уже есть другие медиа")
-
-                  client.edit_message(
-                      channel,
-                      message,
-                      text=text,
-                      file=photo,
-                      schedule=target,
-                      parse_mode=None,
-                  )
-
-              queue = client(
-                  GetScheduledHistoryRequest(peer=channel, hash=0)
-              ).messages
-              matches = [m for m in queue if str(m.id) == "25"]
-
-              if (
-                  len(matches) != 1
-                  or not matches[0].photo
-                  or (matches[0].message or "").rstrip() != text.rstrip()
-                  or matches[0].date != target
-              ):
-                  raise SystemExit("ERROR: результат не подтверждён")
-
-              print("OK: публикация 24 – текст и картинка вместе")
-              print("OK: Telegram ID 25, время сохранено")
+          print("OK: таблица и новый столбец читаются")
           PY
