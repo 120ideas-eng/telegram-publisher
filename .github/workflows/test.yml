@@ -38,6 +38,16 @@ jobs:
               response = getattr(exc, "response", None)
               if response is not None:
                   print(f"HTTP STATUS: {response.status_code}")
+              try:
+                  error = response.json().get("error", {})
+                  print(f"GOOGLE STATUS: {error.get('status', 'unknown')}")
+                  for item in error.get("errors", []):
+                      print(f"GOOGLE REASON: {item.get('reason', 'unknown')}")
+                  for item in error.get("details", []):
+                      if item.get("reason"):
+                          print(f"GOOGLE DETAIL: {item['reason']}")
+              except (ValueError, AttributeError):
+                  print("GOOGLE REASON: unavailable")
               failed = True
 
           if failed:
