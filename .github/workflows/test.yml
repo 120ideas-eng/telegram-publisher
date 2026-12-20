@@ -3,8 +3,12 @@ name: Telegram Test
 on:
   workflow_dispatch:
 
+concurrency:
+  group: photo-telegram-check
+  cancel-in-progress: false
+
 jobs:
-  check-photo:
+  check-telegram-photo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,40 +20,65 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Check Drive images
+      - name: Schedule one test photo
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
         run: |
           python - <<'PY'
+          import os
+          from datetime import datetime, timedelta, timezone
+
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.functions.messages import GetScheduledHistoryRequest
           from photo_drive import find_photo
 
-          failed = False
-          try:
-              for post_id in ("24", "28", "30", "33"):
-                  photo = find_photo(post_id)
-                  if photo:
-                      print(f"OK: {post_id}.jpg, {len(photo.getvalue())} bytes")
-                  else:
-                      print(f"NOT FOUND: {post_id}.jpg")
-                      failed = True
-          except Exception as exc:
-              print(f"DRIVE ERROR: {type(exc).__name__}")
-              response = getattr(exc, "response", None)
-              if response is not None:
-                  print(f"HTTP STATUS: {response.status_code}")
-              try:
-                  error = response.json().get("error", {})
-                  print(f"GOOGLE STATUS: {error.get('status', 'unknown')}")
-                  for item in error.get("errors", []):
-                      print(f"GOOGLE REASON: {item.get('reason', 'unknown')}")
-                  for item in error.get("details", []):
-                      if item.get("reason"):
-                          print(f"GOOGLE DETAIL: {item['reason']}")
-              except (ValueError, AttributeError):
-                  print("GOOGLE REASON: unavailable")
-              failed = True
+          caption = "Тест картинки 24 – берлинский кот 🐈"
+          photo = find_photo("24")
+          if photo is None:
+              raise SystemExit("TEST ERROR: 24.jpg not found")
 
-          if failed:
-              raise SystemExit(1)
+          client = TelegramClient(
+              StringSession(os.environ["TELEGRAM_SESSION"]),
+              int(os.environ["TELEGRAM_API_ID"]),
+              os.environ["TELEGRAM_API_HASH"],
+          )
+
+          with client:
+              if not client.is_user_authorized():
+                  raise SystemExit("TEST ERROR: Telegram not authorized")
+
+              channel = client.get_entity("germany_ukraina")
+              queue = client(
+                  GetScheduledHistoryRequest(peer=channel, hash=0)
+              ).messages
+
+              matches = [m for m in queue if (m.message or "") == caption]
+
+              if len(matches) > 1:
+                  raise SystemExit("TEST ERROR: multiple matching messages")
+
+              if not matches:
+                  client.send_file(
+                      channel,
+                      photo,
+                      caption=caption,
+                      schedule=datetime.now(timezone.utc) + timedelta(days=1),
+                      parse_mode=None,
+                  )
+
+              queue = client(
+                  GetScheduledHistoryRequest(peer=channel, hash=0)
+              ).messages
+              matches = [m for m in queue if (m.message or "") == caption]
+
+              if len(matches) != 1 or not matches[0].photo:
+                  raise SystemExit("TEST ERROR: photo in queue not confirmed")
+
+              print(f"TEST OK: Telegram ID {matches[0].id}")
+              print(f"TEST TIME UTC: {matches[0].date.isoformat()}")
           PY
