@@ -287,7 +287,7 @@ try:
                     print(f'REVIEW: ID {row["ID"]} - image link changed')
                     continue
 
-                if len(text.encode("utf-16-le")) // 2 > 1024:
+                if len(text) > 4096:
                     print(f'REVIEW: ID {row["ID"]} - caption too long')
                     continue
 
@@ -411,7 +411,7 @@ try:
             print(f'REVIEW: ID {row["ID"]} - image lookup failed: {type(exc).__name__}')
             continue
 
-        if photo is not None and len(content.encode("utf-16-le")) // 2 > 1024:
+        if photo is not None and len(content) > 4096:
             print(f'REVIEW: ID {row["ID"]} - caption too long')
             continue
 

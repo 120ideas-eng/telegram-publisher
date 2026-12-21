@@ -35,7 +35,7 @@ for sheet_id, channel in routes:
             link = str(row.get('Ссылка на картинку', '') or '').strip()
             if not link:
                 raise ValueError('Missing image link')
-            if len(text.encode('utf-16-le')) // 2 > 1024:
+            if len(text) > 4096:
                 raise ValueError('Caption too long')
             if find_photo_by_url(link) is None:
                 raise ValueError('Image not found')
