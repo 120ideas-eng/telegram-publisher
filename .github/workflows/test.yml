@@ -82,8 +82,9 @@ jobs:
                       try:
                           desired=canonical(entity_specs(read_cell(sheet,n),text))
                           exact=[m for m in similar_queue if getattr(m,'message',None)==text and m.date==target and bool(getattr(m,'photo',None))==bool(r.get("Ссылка на картинку")) and signature(m)==desired and str(m.id) not in taken]
-                      except Exception:
-                          pass
+                      except Exception as exc:
+                          desired=None
+                          print("FORMAT CHECK ERROR",route,rid,type(exc).__name__)
                       if not target or target<=now or channel.strip("@").lower()!=route.lower():
                           label="Проверить дату или канал"
                       elif full and len(exact)==1 and len(similar_queue)==1 and not published and not nearby:
@@ -92,6 +93,11 @@ jobs:
                           label="Нет кандидатов"
                       else:
                           label="Ручная сверка"
+                      flags=[]
+                      if len(similar_queue)==1:
+                          m=similar_queue[0]
+                          flags=[str(getattr(m,"message",None)==text),str(m.date==target),str(bool(getattr(m,"photo",None))==bool(r.get("Ссылка на картинку"))),str(desired is not None and signature(m)==desired),str(target is not None and (m.date-target).total_seconds()),str(m.id not in taken)]
+                      label=label+" | V2 | "+",".join(flags)
                       result.append([route,rid,date,time,str(r.get("Статус")),ids(exact),ids(similar_queue),ids(nearby),ids(published),str(full),str(history_full),label])
                   if result:
                       report.append_rows(result,value_input_option="RAW")
