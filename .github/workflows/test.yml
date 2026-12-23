@@ -25,6 +25,8 @@ jobs:
         run: |
           python3 tests/test_rich_text.py
           python3 tests/test_publisher.py
+          python3 tests/test_explicit_actions.py
+          python3 tests/test_recovery.py
           python3 tests/test_rate_limit.py
       - name: Check real posts without changing data
         env:
@@ -43,7 +45,12 @@ jobs:
           failed=0
           for sheet_id in 840001 840002 840003 840004 840005 840006 840007; do
             echo "=== WORKSHEET ID: $sheet_id ==="
-            if ! PUBLISHER_SHEET_ID="$sheet_id" python3 publisher.py; then
+            result=0
+            PUBLISHER_SHEET_ID="$sheet_id" python3 publisher.py || result=$?
+            if [ "$result" -eq 75 ]; then
+              echo "::warning::Telegram FloodWait; this account will resume in a later run"
+              exit 75
+            elif [ "$result" -ne 0 ]; then
               echo "WORKSHEET ERROR: $sheet_id"
               failed=1
             fi

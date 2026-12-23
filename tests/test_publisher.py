@@ -86,7 +86,7 @@ class Client:
         return types.SimpleNamespace(is_creator=False, is_admin=state.allowed,
             participant=types.SimpleNamespace(admin_rights=types.SimpleNamespace(post_messages=state.allowed)))
     def __call__(self, request): return types.SimpleNamespace(messages=state.queue[:])
-    def iter_messages(self, channel, limit=200): return iter(state.published)
+    def iter_messages(self, channel, limit=200, **kwargs): return iter(state.published)
     def send_message(self, channel, content, file, schedule, parse_mode, formatting_entities):
         msg = types.SimpleNamespace(id=42, message=content, date=schedule, photo=file,
                                     entities=formatting_entities, media=file)
@@ -122,7 +122,7 @@ assert isinstance(error, RuntimeError) and not sheet.writes and not st.sent
 sheet, st, error = run_case(allowed=False)
 assert isinstance(error, RuntimeError) and not sheet.writes and not st.sent
 sheet, st, error = run_case(published=True)
-assert error is None and not st.sent and sheet.row[5] == 'Готов'
+assert error is None and not st.sent and sheet.row[5] == 'Ошибка'
 sheet, st, error = run_case(status='Черновик')
 assert error is None and not st.sent and sheet.row[5] == 'Черновик'
 sheet, st, error = run_case(image=False)

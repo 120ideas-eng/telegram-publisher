@@ -1,5 +1,7 @@
 from photo_drive import find_photo_by_url
 from rich_text import entity_specs, read_cell, canonical
+from explicit_actions import action_value, row_matches, process_action
+from publisher_safety import caption_length, caption_limit, exact_matches, published_matches, diagnostic, flood_seconds, parse_schedule
 from telethon.tl.types import (
     MessageEntityBold, MessageEntityItalic, MessageEntityUnderline,
     MessageEntityStrike, MessageEntityTextUrl,
@@ -104,20 +106,21 @@ rows = sheet.get_all_records(numericise_ignore=["all"])
 expected_channel = ROUTES[sheet_id].lower()
 for row in rows:
     channel = str(row.get("Канал", "") or "").strip().lstrip("@").lower()
-    if str(row.get("Текст", "") or "").strip() and channel and channel != expected_channel:
+    if (str(row.get("Текст", "") or "").strip() or action_value(row)) and channel and channel != expected_channel:
         raise RuntimeError("Worksheet has a mismatched channel")
 ids_before = [str(row["ID"]) for row in rows if row.get("ID")]
 if len(ids_before) != len(set(ids_before)):
     raise RuntimeError("Duplicate row IDs")
 
 # For real channels, check rights before any table writes.
-if sheet_id != 0 and any(str(row.get("Текст", "") or "").strip() for row in rows):
+if sheet_id != 0 and any(str(row.get("Текст", "") or "").strip() or action_value(row) for row in rows):
     preflight = TelegramClient(
         StringSession(os.environ["TELEGRAM_SESSION"]),
         int(os.environ["TELEGRAM_API_ID"]),
         os.environ["TELEGRAM_API_HASH"],
     )
     preflight.connect()
+    preflight.flood_sleep_threshold = 0
     try:
         if not preflight.is_user_authorized():
             raise RuntimeError("Telegram session is not authorized")
@@ -128,6 +131,12 @@ if sheet_id != 0 and any(str(row.get("Текст", "") or "").strip() for row in
             permission.is_admin and bool(getattr(rights, "post_messages", False))
         )):
             raise RuntimeError("No channel publishing permission")
+    except Exception as exc:
+        seconds = flood_seconds(exc)
+        if seconds is not None:
+            print(f'Telegram FloodWait checking channel rights: {seconds} sec')
+            raise SystemExit(75)
+        raise
     finally:
         preflight.disconnect()
 next_id = max(
@@ -136,14 +145,11 @@ next_id = max(
 ) + 1
 
 for number, row in enumerate(rows, start=2):
-    if sheet_id != 0 and str(row.get("Текст", "") or "").strip():
-        current = sheet.row_values(number)
-        current += [""] * max(0, 9 - len(current))
-        expected = [str(row.get(key, "") or "") for key in (
-            "ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID",
-            "Служебное", "Ссылка на картинку",
-        )]
-        if current[:7] != expected[:7] or current[8] != expected[8]:
+    if action_value(row):
+        continue
+    needs_preparation = str(row.get("Текст", "") or "").strip() and (not row["ID"] or (not row["Статус"] and not row["Telegram ID"]))
+    if sheet_id != 0 and needs_preparation:
+        if not row_matches(sheet, number, row):
             print(f"REVIEW: row {number} - changed before preparation")
             continue
     if str(row["Текст"]).strip() and not row["Статус"] and not row["Telegram ID"]:
@@ -160,10 +166,7 @@ for number, row in enumerate(rows, start=2):
                 ("Дата", "Время", "Текст", "Канал"))
     ):
         try:
-            dt = datetime.strptime(
-                f'{row["Дата"]} {row["Время"]}',
-                "%d.%m.%Y %H:%M:%S"
-            ).replace(tzinfo=tz)
+            dt = parse_schedule(row["Дата"], row["Время"], tz)
         except ValueError:
             dt = None
 
@@ -193,64 +196,112 @@ telegram = TelegramClient(
 telegram.connect()
 try:
     assert telegram.is_user_authorized()
+    telegram.flood_sleep_threshold = 0
+    try:
+        max_caption = caption_limit(telegram)
+    except Exception as exc:
+        seconds = flood_seconds(exc)
+        if seconds is not None:
+            print(f'Telegram FloodWait before processing: {seconds} sec')
+            raise SystemExit(75)
+        raise
 
+    def fail_row(number, row, reason, *, status=None):
+        print(f'REVIEW: sheet {sheet_id}, ID {row.get("ID", "")}: {reason}')
+        if row_matches(sheet, number, row):
+            if status is not None:
+                sheet.update_acell(f"F{number}", status)
+            diagnostic(sheet, number, reason)
+
+    scheduled_ids = [str(r["Telegram ID"]) for r in rows if r.get("Telegram ID") and r.get("Статус") == "Запланировано"]
+    duplicate_scheduled_ids = {tid for tid in scheduled_ids if scheduled_ids.count(tid) > 1}
+    claimed_ids = {str(r["Telegram ID"]): str(r["ID"]) for r in rows
+                   if r.get("Telegram ID") and r.get("Статус") == "Запланировано"}
+
+    def finish_row(number, row, status, message_id=None):
+        if not row_matches(sheet, number, row):
+            print(f'REVIEW: ID {row.get("ID", "")} - changed before confirming')
+            return False
+        if message_id is not None and (str(message_id) in duplicate_scheduled_ids or (str(message_id) in claimed_ids and claimed_ids[str(message_id)] != str(row["ID"]))):
+            fail_row(number, row, "Telegram ID уже закреплён за другой запланированной строкой", status="Ошибка")
+            return False
+        if message_id is None:
+            sheet.update_acell(f"F{number}", status)
+        else:
+            sheet.update(range_name=f"F{number}:G{number}", values=[[status, str(message_id)]])
+        expected = dict(row, **{"Статус": status})
+        if message_id is not None:
+            expected["Telegram ID"] = str(message_id)
+        if not row_matches(sheet, number, expected):
+            print(f'REVIEW: ID {row.get("ID", "")} - status/ID write not confirmed')
+            return False
+        if message_id is not None:
+            claimed_ids[str(message_id)] = str(row["ID"])
+        diagnostic(sheet, number, "")
+        print(f'CONFIRMED: sheet {sheet_id}, ID {row.get("ID", "")}, status={status}')
+        return True
+
+    def route_matches(channel, text, when, photo_required, desired, queue):
+        return exact_matches(queue, text, when, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+
+    def published_in_interval(channel, text, when, photo_required, desired):
+        return published_matches(telegram, channel, when, text, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+
+    # Explicit actions are handled before regular reconciliation. A pending action
+    # must never fall through to the ordinary sending/reconciliation path.
+    for number, row in enumerate(rows, start=2):
+        if action_value(row):
+            raw_id = str(row.get("Telegram ID", "") or "")
+            if raw_id.isdecimal() and sum(
+                str(other.get("Telegram ID", "") or "").isdecimal()
+                and int(str(other.get("Telegram ID"))) == int(raw_id)
+                and other.get("Статус") == "Запланировано"
+                for other in rows
+            ) > 1:
+                print(f'REVIEW ACTION: ID {row["ID"]} - duplicate scheduled Telegram ID; J retained')
+                continue
+            process_action(telegram, sheet, number, row, ROUTES[sheet_id], tz,
+                           entities_for, entity_signature, formatting_matches,
+                           find_photo_by_url, sheet_id != 0, max_caption=max_caption)
+
+    # Reuse a single queue snapshot for already-scheduled read-only rows.
+    # Mutations refresh it and fresh sends below always re-read Telegram.
+    channel = telegram.get_entity(ROUTES[sheet_id])
+    scheduled_queue = None
     # Сверяем уже запланированные сообщения с таблицей.
     for number, row in enumerate(rows, start=2):
-        if row["Статус"] != "Запланировано" or not row["Telegram ID"]:
+        if action_value(row) or row["Статус"] != "Запланировано" or not row["Telegram ID"]:
             continue
 
         try:
-            target = datetime.strptime(
-                f'{row["Дата"]} {row["Время"]}',
-                "%d.%m.%Y %H:%M:%S"
-            ).replace(tzinfo=tz)
+            if str(row["Telegram ID"]) in duplicate_scheduled_ids:
+                fail_row(number, row, "Telegram ID совпадает у нескольких запланированных строк; автоматическая сверка запрещена")
+                continue
+            target = parse_schedule(row["Дата"], row["Время"], tz)
 
+            if scheduled_queue is None:
+                scheduled_queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
+            queue = scheduled_queue
             if target <= datetime.now(tz):
                 # Сначала убеждаемся, что сообщения уже нет в отложке.
-                channel = telegram.get_entity(row["Канал"])
-                queue = telegram(
-                    GetScheduledHistoryRequest(peer=channel, hash=0)
-                ).messages
 
                 if any(str(m.id) == str(row["Telegram ID"]) for m in queue):
                     print(f'REVIEW: ID {row["ID"]} - still scheduled')
                     continue
 
-                # Ищем единственное совпадение среди последних сообщений.
-                text = str(row["Текст"]).rstrip()
-                matches = [
-                    m for m in telegram.iter_messages(channel, limit=200)
-                    if (m.message or "").rstrip() == text
-                    and abs((m.date - target).total_seconds()) <= 120
-                ]
-
+                text = str(row["Текст"])
+                desired = entities_for(sheet, number, text) if sheet_id != 0 else None
+                matches = published_in_interval(channel, text, target, bool(str(row.get("Ссылка на картинку", "")).strip()), desired)
                 if len(matches) != 1:
-                    print(f'REVIEW: ID {row["ID"]} - publication not confirmed')
+                    fail_row(number, row, f"Опубликовано не подтверждено: совпадений={len(matches)}; исходный Telegram ID сохранён")
                     continue
-
-                current = sheet.row_values(number)[:7]
-                expected = [
-                    str(row[key]) for key in
-                    ("ID", "Дата", "Время", "Текст",
-                     "Канал", "Статус", "Telegram ID")
-                ]
-
-                if current != expected[:len(current)]:
-                    print(f'REVIEW: ID {row["ID"]} - row changed')
-                    continue
-
-                sheet.update_acell(f"F{number}", "Опубликовано")
-                print(f'PUBLISHED: ID {row["ID"]}')
+                if finish_row(number, row, "Опубликовано"):
+                    print(f'PUBLISHED: ID {row["ID"]}, published ID {matches[0].id}, scheduled ID {row["Telegram ID"]}')
                 continue
 
             if not str(row["Текст"]).strip() or not row["Канал"]:
                 print(f'REVIEW: ID {row["ID"]} - missing text or channel')
                 continue
-
-            channel = telegram.get_entity(row["Канал"])
-            queue = telegram(
-                GetScheduledHistoryRequest(peer=channel, hash=0)
-            ).messages
 
             matches = [
                 m for m in queue
@@ -258,7 +309,7 @@ try:
             ]
 
             if len(matches) != 1:
-                print(f'REVIEW: ID {row["ID"]} - scheduled message not found')
+                fail_row(number, row, "Telegram ID не найден в отложке; сверка необходима, повторная отправка запрещена")
                 continue
 
             message = matches[0]
@@ -266,20 +317,16 @@ try:
             desired_entities = entities_for(sheet, number, text) if sheet_id != 0 else None
 
             photo_link = str(row.get("Ссылка на картинку", "")).strip()
+            if photo_link and caption_length(text) > max_caption:
+                fail_row(number, row, f"Подпись {caption_length(text)} символов превышает лимит {max_caption}; текст сохранён")
+                continue
 
             if photo_link and not message.photo:
                 if message.media:
                     print(f'REVIEW: ID {row["ID"]} - existing media')
                     continue
 
-                current = sheet.row_values(number)[:7]
-                expected = [
-                    str(row[key]) for key in
-                    ("ID", "Дата", "Время", "Текст",
-                     "Канал", "Статус", "Telegram ID")
-                ]
-
-                if current != expected[:len(current)]:
+                if not row_matches(sheet, number, row):
                     print(f'REVIEW: ID {row["ID"]} - row changed')
                     continue
 
@@ -287,11 +334,17 @@ try:
                     print(f'REVIEW: ID {row["ID"]} - image link changed')
                     continue
 
-                if len(text) > 4096:
-                    print(f'REVIEW: ID {row["ID"]} - caption too long')
+                if caption_length(text) > max_caption:
+                    fail_row(number, row, f"Подпись {caption_length(text)} символов превышает лимит {max_caption}; текст сохранён")
                     continue
 
+                if min((target - datetime.now(tz)).total_seconds(), (message.date - datetime.now(tz)).total_seconds()) <= 120:
+                    fail_row(number, row, "Время публикации слишком близко для автоматического изменения")
+                    continue
                 photo = find_photo_by_url(photo_link)
+                if photo is None:
+                    fail_row(number, row, "Изображение недоступно")
+                    continue
 
                 telegram.edit_message(
                     channel,
@@ -307,6 +360,7 @@ try:
                     GetScheduledHistoryRequest(peer=channel, hash=0)
                 ).messages
 
+                scheduled_queue = updated
                 confirmed = [
                     m for m in updated
                     if m.id == message.id
@@ -330,17 +384,13 @@ try:
                 and (sheet_id == 0 or formatting_matches(message, desired_entities))):
                 continue
 
-            current = sheet.row_values(number)[:7]
-            expected = [
-                str(row[key]) for key in
-                ("ID", "Дата", "Время", "Текст",
-                 "Канал", "Статус", "Telegram ID")
-            ]
-
-            if current != expected[:len(current)]:
+            if not row_matches(sheet, number, row):
                 print(f'REVIEW: ID {row["ID"]} - row changed')
                 continue
 
+            if min((target - datetime.now(tz)).total_seconds(), (message.date - datetime.now(tz)).total_seconds()) <= 120:
+                fail_row(number, row, "Время публикации слишком близко для автоматического изменения")
+                continue
             from telethon.tl.functions.messages import EditMessageRequest
 
             telegram(EditMessageRequest(
@@ -355,6 +405,7 @@ try:
                 GetScheduledHistoryRequest(peer=channel, hash=0)
             ).messages
 
+            scheduled_queue = updated
             if any(
                 m.id == message.id
                 and (m.message or "").rstrip() == text.rstrip()
@@ -367,142 +418,144 @@ try:
                 print(f'REVIEW: ID {row["ID"]} - update not confirmed')
 
         except Exception as exc:
-            print(f'ERROR: ID {row["ID"]} - {type(exc).__name__}')
+            seconds = flood_seconds(exc)
+            if seconds is not None:
+                fail_row(number, row, f"Telegram FloodWait: {seconds} сек; следующий запуск повторит сверку")
+                raise SystemExit(75)
+            fail_row(number, row, f"Ошибка сверки: {type(exc).__name__}")
 
 
-    for number, row in enumerate(rows, start=2):
-        if row["Статус"] not in ("Готов", "Отправляется"):
+    # Reconcile interrupted sends before any fresh sends; never send an ambiguous
+    # legacy row again. Normal «Готов» rows may send only after duplicate checks.
+    ordered = sorted(enumerate(rows, 2), key=lambda item: item[1].get("Статус") != "Отправляется")
+    for number, row in ordered:
+        if action_value(row) or row["Статус"] not in ("Готов", "Отправляется"):
             continue
-
-        if row["Telegram ID"]:
-            continue
-
+        interrupted = row["Статус"] == "Отправляется"
+        sending_row = None
         try:
-            scheduled = datetime.strptime(
-                f'{row["Дата"]} {row["Время"]}',
-                "%d.%m.%Y %H:%M:%S"
-            ).replace(tzinfo=tz)
-        except ValueError:
-            print(f'ERROR: ID {row["ID"]} - invalid date/time')
-            continue
-
-        if scheduled <= datetime.now(tz):
-            print(f'SKIP: ID {row["ID"]} - expired')
-            continue
-
-        content = str(row["Текст"])
-        if not content.strip() or not row["Канал"] or not row["ID"]:
-            print(f'ERROR: row {number} - missing data')
-            continue
-
-        try:
-            desired_entities = entities_for(sheet, number, content) if sheet_id != 0 else None
-        except Exception as exc:
-            print(f'REVIEW: ID {row["ID"]} - formatting lookup failed: {type(exc).__name__}')
-            continue
-
-        if sheet_id != 0 and not str(row.get("Ссылка на картинку", "") or "").strip():
-            print(f'REVIEW: ID {row["ID"]} - missing image link')
-            continue
-
-        try:
-            photo = find_photo_by_url(row.get("Ссылка на картинку", ""))
-        except Exception as exc:
-            print(f'REVIEW: ID {row["ID"]} - image lookup failed: {type(exc).__name__}')
-            continue
-
-        if photo is not None and len(content) > 4096:
-            print(f'REVIEW: ID {row["ID"]} - caption too long')
-            continue
-
-        channel = telegram.get_entity(row["Канал"])
-        queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
-
-
-        matches = [
-            m for m in queue
-            if m.message == content
-            and m.date == scheduled
-        ]
-
-        if sheet.row_values(number)[:7] != [
-            str(row[key]) for key in
-            ("ID", "Дата", "Время", "Текст",
-             "Канал", "Статус", "Telegram ID")
-        ][:len(sheet.row_values(number)[:7])]:
-            raise RuntimeError("Row changed during processing")
-
-        if len(matches) > 1:
-            print(f'REVIEW: ID {row["ID"]} - ambiguous Telegram queue match')
-            continue
-
-        if row["Статус"] == "Отправляется":
-            if (len(matches) != 1 or bool(matches[0].photo) != (photo is not None)
-                or (sheet_id != 0 and not formatting_matches(matches[0], desired_entities))):
-                print(f'REVIEW: ID {row["ID"]} - previous send unconfirmed')
+            if not row_matches(sheet, number, row):
+                print(f'REVIEW: ID {row.get("ID", "")} - row changed')
                 continue
-            message = matches[0]
-        else:
-            if matches:
-                print(f'REVIEW: ID {row["ID"]} - matching queued message')
+            if row["Telegram ID"]:
+                fail_row(number, row, "Статус не соответствует существующему Telegram ID; повторная отправка запрещена", status="Ошибка")
                 continue
-            if sheet_id != 0:
-                if any((m.message or "").rstrip() == content.rstrip() for m in queue):
-                    print(f'REVIEW: ID {row["ID"]} - matching queued text')
-                    continue
-                if any((m.message or "").rstrip() == content.rstrip()
-                       for m in telegram.iter_messages(channel, limit=200)):
-                    print(f'REVIEW: ID {row["ID"]} - matching published text')
-                    continue
-                # Re-read the complete cell after duplicate checks to catch edits.
-                if entity_signature(entities_for(sheet, number, content)) != entity_signature(desired_entities):
-                    print(f'REVIEW: ID {row["ID"]} - formatting changed')
-                    continue
-                if str(sheet.acell(f"I{number}").value or "").strip() != str(row.get("Ссылка на картинку", "") or "").strip():
-                    print(f'REVIEW: ID {row["ID"]} - image link changed')
-                    continue
-                if sheet.row_values(number)[:7] != [str(row[key]) for key in (
-                    "ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID"
-                )][:len(sheet.row_values(number)[:7])]:
-                    raise RuntimeError("Row changed before sending")
-
-            sheet.update_acell(f"F{number}", "Отправляется")
-
-            message = telegram.send_message(
-                channel,
-                content,
-                file=photo,
-                schedule=scheduled,
-                parse_mode=None,
-                formatting_entities=desired_entities,
-            )
-
-        queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
-
-        for attempt in range(10):
-            matches = [
-                m for m in queue
-                if m.message == content and m.date == scheduled
-                and bool(m.photo) == (photo is not None)
-                and (sheet_id == 0 or formatting_matches(m, desired_entities))
-            ]
-            if len(matches) == 1:
-                message = matches[0]
-                break
-            time.sleep(1)
+            content = str(row["Текст"])
+            if not content.strip() or not row["ID"] or str(row.get("Канал", "")).strip().lstrip("@").lower() != expected_channel:
+                fail_row(number, row, "Не заполнены текст, ID или правильный канал", status="Ошибка")
+                continue
+            try:
+                scheduled = parse_schedule(row["Дата"], row["Время"], tz)
+            except ValueError:
+                fail_row(number, row, "Некорректная дата или время", status="Ошибка")
+                continue
+            desired = entities_for(sheet, number, content) if sheet_id != 0 else None
+            photo_link = str(row.get("Ссылка на картинку", "") or "").strip()
+            photo_required = bool(photo_link)
+            if sheet_id != 0 and not photo_required:
+                fail_row(number, row, "Нет ссылки на изображение; проверьте строку", status="Ошибка" if interrupted else None)
+                continue
+            channel = telegram.get_entity(ROUTES[sheet_id])
             queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
-        else:
-            print(f'REVIEW: ID {row["ID"]} - queue not confirmed')
-            continue
-        assert str(sheet.acell(f"A{number}").value) == str(row["ID"])
-
-        sheet.update(
-            range_name=f"F{number}:G{number}",
-            values=[["Запланировано", str(message.id)]]
-        )
-
-        assert sheet.acell(f"G{number}").value == str(message.id)
-        print(f'SUCCESS: ID {row["ID"]}, Telegram ID {message.id}')
+            matches = route_matches(channel, content, scheduled, photo_required, desired, queue)
+            if len(matches) == 1:
+                if not interrupted:
+                    fail_row(number, row, "Совпадающий пост уже в отложке; проверьте принадлежность этой строке", status="Ошибка")
+                    continue
+                # Exact queue recovery includes text, schedule, photo presence and entities.
+                # Photo content for a legacy interrupted send is not proven until J update.
+                if finish_row(number, row, "Запланировано", matches[0].id):
+                    print(f'RECOVERED QUEUE: ID {row["ID"]}, Telegram ID {matches[0].id}')
+                continue
+            if len(matches) > 1:
+                fail_row(number, row, "Несколько точных совпадений в отложке; проверьте вручную", status="Ошибка")
+                continue
+            if scheduled <= datetime.now(tz):
+                if not interrupted:
+                    fail_row(number, row, "Время готовой публикации прошло; повторная отправка запрещена", status="Ошибка")
+                    continue
+                pubs = published_in_interval(channel, content, scheduled, photo_required, desired)
+                if len(pubs) == 1:
+                    # No scheduled ID is known, do not overwrite G with a different namespace.
+                    if finish_row(number, row, "Опубликовано"):
+                        print(f'RECOVERED PUBLISHED: ID {row["ID"]}, published ID {pubs[0].id}, scheduled ID unknown')
+                else:
+                    fail_row(number, row, f"Время прошло; публикация не подтверждена ({len(pubs)} совпадений); повторная отправка запрещена", status="Ошибка")
+                continue
+            if interrupted:
+                fail_row(number, row, "Предыдущая отправка не подтверждена в отложке; требуется ручная сверка канала и очереди. Не переводите в Готов без проверки", status="Ошибка")
+                continue
+            if (scheduled - datetime.now(tz)).total_seconds() <= 120:
+                fail_row(number, row, "До публикации менее двух минут; слишком рискованно автоматически отправлять", status="Ошибка")
+                continue
+            if any((m.message or "").rstrip() == content.rstrip() for m in queue):
+                fail_row(number, row, "В отложке уже есть похожий текст; возможный дубль", status="Ошибка")
+                continue
+            if sheet_id != 0 and any((m.message or "").rstrip() == content.rstrip() for m in telegram.iter_messages(channel, limit=200)):
+                fail_row(number, row, "В опубликованном канале уже есть такой текст; возможный дубль", status="Ошибка")
+                continue
+            if photo_required and caption_length(content) > max_caption:
+                fail_row(number, row, f"Подпись {caption_length(content)} символов превышает лимит аккаунта {max_caption}; текст сохранён без сокращений", status="Ошибка")
+                continue
+            photo = find_photo_by_url(photo_link)
+            if photo_required and photo is None:
+                fail_row(number, row, "Файл изображения недоступен", status="Ошибка")
+                continue
+            if sheet_id != 0 and entity_signature(entities_for(sheet, number, content)) != entity_signature(desired):
+                fail_row(number, row, "Форматирование изменено во время обработки")
+                continue
+            if not row_matches(sheet, number, row):
+                print(f'REVIEW: ID {row["ID"]} - row changed before send')
+                continue
+            if (scheduled - datetime.now(tz)).total_seconds() <= 120:
+                fail_row(number, row, "Время публикации стало слишком близким", status="Ошибка")
+                continue
+            sheet.update_acell(f"F{number}", "Отправляется")
+            sending_row = dict(row, **{"Статус":"Отправляется"})
+            if not row_matches(sheet, number, sending_row):
+                print(f'REVIEW: ID {row["ID"]} - changed after setting sending, no Telegram send')
+                continue
+            try:
+                message = telegram.send_message(channel, content, file=photo, schedule=scheduled, parse_mode=None, formatting_entities=desired)
+            except Exception as exc:
+                seconds = flood_seconds(exc)
+                if seconds is not None:
+                    # Definitive flood rejection can be retried only after the next run's
+                    # queue/published duplicate checks. No immediate re-send.
+                    rejected_request = type(getattr(exc, "request", None)).__name__
+                    safe_rejection = rejected_request in ("SendMediaRequest", "SendMessageRequest", "UploadMediaRequest", "SaveFilePartRequest", "SaveBigFilePartRequest")
+                    fail_row(number, sending_row, f"Telegram FloodWait: {seconds} сек; следующая сверка", status="Готов" if safe_rejection else None)
+                    raise SystemExit(75)
+                if type(exc).__name__ in ("MediaCaptionTooLongError", "MessageTooLongError", "EntityBoundsInvalidError"):
+                    fail_row(number, sending_row, f"Telegram отклонил публикацию: {type(exc).__name__}; текст сохранён", status="Ошибка")
+                    continue
+                # Transport crash may have submitted the request; leave sending for reconciliation.
+                fail_row(number, sending_row, f"Отправка неоднозначна: {type(exc).__name__}; следующая сверка, без повторной отправки")
+                continue
+            # Returned scheduled ID, not text alone, is authoritative for fresh sends.
+            confirmed = None
+            for attempt in range(5):
+                queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
+                matches = route_matches(channel, content, scheduled, photo_required, desired, queue)
+                if len(matches) == 1 and matches[0].id == message.id:
+                    expected_photo_id = getattr(getattr(message, "photo", None), "id", None)
+                    actual_photo_id = getattr(getattr(matches[0], "photo", None), "id", None)
+                    if photo_required and expected_photo_id != actual_photo_id:
+                        break
+                    confirmed = matches[0]
+                    break
+                time.sleep(1)
+            if confirmed is None:
+                fail_row(number, sending_row, "Отправка не подтверждена в очереди; следующая сверка без повтора")
+                continue
+            finish_row(number, sending_row, "Запланировано", confirmed.id)
+        except Exception as exc:
+            seconds = flood_seconds(exc)
+            current_row = sending_row or row
+            if seconds is not None:
+                fail_row(number, current_row, f"Telegram FloodWait: {seconds} сек; следующая сверка")
+                raise SystemExit(75)
+            fail_row(number, current_row, f"Ошибка обработки: {type(exc).__name__}; следующая сверка")
 
 finally:
     telegram.disconnect()
@@ -521,21 +574,20 @@ if data:
             row = row + [""] * (7 - len(row))
             status = row[5]
 
-            if status == "Запланировано":
-                group = 0
-            elif status in ("Готов", "Отправляется"):
-                group = 1
-            elif status in ("Опубликовано", "Опубликован"):
-                group = 3
-            else:
-                group = 2
-
             try:
-                when = datetime.strptime(
-                    f"{row[1]} {row[2]}", "%d.%m.%Y %H:%M:%S"
-                )
+                when = parse_schedule(row[1], row[2])
             except ValueError:
                 when = datetime.max
+            if status in ("Опубликовано", "Опубликован"):
+                group = 4
+            elif status == "Снято":
+                group = 3
+            elif when == datetime.max:
+                group = 2
+            elif when < datetime.now(tz).replace(tzinfo=None):
+                group = 1
+            else:
+                group = 0
 
             timestamp = (
                 when.toordinal() * 86400
@@ -546,7 +598,7 @@ if data:
             return (
                 group,
                 when == datetime.max,
-                -timestamp if group == 3 else timestamp,
+                -timestamp if group == 4 else timestamp,
                 index
             )
 
@@ -585,7 +637,7 @@ if data:
                             "startRowIndex": 1,
                             "endRowIndex": len(data) + 1,
                             "startColumnIndex": 0,
-                            "endColumnIndex": sheet.col_count
+                            "endColumnIndex": sheet.col_count  # includes J where present
                         },
                         "sortSpecs": [{
                             "dimensionIndex": 7,
