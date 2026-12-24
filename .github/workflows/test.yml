@@ -100,9 +100,7 @@ jobs:
               when = (datetime.now(timezone.utc) + timedelta(days=2)).replace(microsecond=0)
               label = "Подробнее"
               url = "https://myberlin.online"
-              markup = types.ReplyInlineMarkup([
-                  types.KeyboardButtonRow([types.KeyboardButtonUrl(label, url)])
-              ])
+              markup = user.build_reply_markup([Button.url(label, url)])
 
               async def queue():
                   return (await user(functions.messages.GetScheduledHistoryRequest(
