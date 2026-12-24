@@ -1,38 +1,74 @@
-name: Telegram Publisher – verify new bot
-
+name: Telegram Publisher – branded inline photo test
 on:
   push:
     branches: [button-test-20261224-v3]
-
 permissions:
   contents: read
-
 concurrency:
-  group: telegram-publisher-bot-identity-check
+  group: telegram-publisher
   cancel-in-progress: false
-
 jobs:
-  verify_bot:
+  verify:
     if: github.event_name == 'push' && github.ref == 'refs/heads/button-test-20261224-v3'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 7
     steps:
-      - name: Verify new bot identity and inline mode (read only)
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Schedule exactly one branded test post
         env:
-          BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
         run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          token = os.environ.get("BOT_TOKEN", "")
-          if not token:
-              raise SystemExit("ERROR: PUBLISHER_INLINE_BOT_TOKEN missing")
-          try:
-              with urllib.request.urlopen("https://api.telegram.org/bot" + token + "/getMe", timeout=15) as response:
-                  result = json.load(response)
-          except Exception:
-              raise SystemExit("ERROR: Telegram getMe failed; no token printed")
-          bot = result.get("result", {})
-          if not result.get("ok") or bot.get("username", "").lower() != "myberlin_media_bot" or not bot.get("is_bot") or not bot.get("supports_inline_queries"):
-              raise SystemExit("ERROR: unexpected bot identity or inline mode is disabled")
-          print("PASS: verified @myBERLIN_media_bot; inline queries enabled. No posts sent.")
+          printf '%s' 'IiIiT3B0LWluIGlubGluZSBVUkwgYnV0dG9ucyBmb3IgbmV3IHNjaGVkdWxlZCBwb3N0cyBvbmx5LiIiIgpmcm9tIHVybGxpYi5wYXJzZSBpbXBvcnQgdXJsc3BsaXQKCkJVVFRPTl9LRVlTID0gKCfQotC10LrRgdGCINC60L3QvtC/0LrQuCcsJ9Ch0YHRi9C70LrQsCDQutC90L7Qv9C60LgnLCfQotC10LrRgdGCINC60L3QvtC/0LrQuCAyJywn0KHRgdGL0LvQutCwINC60L3QvtC/0LrQuCAyJykKCmRlZiB1cmxfc2lnKHZhbHVlKToKICAgIGlmIG5vdCBpc2luc3RhbmNlKHZhbHVlLCBzdHIpIG9yIG5vdCB2YWx1ZSBvciBhbnkob3JkKGMpIDw9IDMyIG9yIGMuaXNzcGFjZSgpIGZvciBjIGluIHZhbHVlKToKICAgICAgICByZXR1cm4gTm9uZQogICAgdHJ5OgogICAgICAgIHAgPSB1cmxzcGxpdCh2YWx1ZSkKICAgICAgICBzY2hlbWUsIGhvc3QsIHBvcnQgPSBwLnNjaGVtZS5sb3dlcigpLCBwLmhvc3RuYW1lLCBwLnBvcnQKICAgICAgICBpZiBzY2hlbWUgbm90IGluICgnaHR0cCcsJ2h0dHBzJykgb3Igbm90IGhvc3Qgb3IgcC51c2VybmFtZSBpcyBub3QgTm9uZSBvciBwLnBhc3N3b3JkIGlzIG5vdCBOb25lOgogICAgICAgICAgICByZXR1cm4gTm9uZQogICAgICAgIHJldHVybiBzY2hlbWUsIGhvc3QubG93ZXIoKSwgcG9ydCBpZiBwb3J0IGlzIG5vdCBOb25lIGVsc2UgKDQ0MyBpZiBzY2hlbWU9PSdodHRwcycgZWxzZSA4MCksIHAucGF0aCBvciAnLycsIHAucXVlcnksIHAuZnJhZ21lbnQKICAgIGV4Y2VwdCAoVmFsdWVFcnJvciwgVW5pY29kZUVycm9yKToKICAgICAgICByZXR1cm4gTm9uZQoKZGVmIGhhc19jb25maWcocm93KToKICAgIHJldHVybiBhbnkoc3RyKHJvdy5nZXQoaywnJykgb3IgJycpLnN0cmlwKCkgZm9yIGsgaW4gQlVUVE9OX0tFWVMpCgpkZWYgYnV0dG9uX2NvbmZpZyhyb3cpOgogICAgbCx1LGwyLHUyID0gKHN0cihyb3cuZ2V0KGssJycpIG9yICcnKS5zdHJpcCgpIGZvciBrIGluIEJVVFRPTl9LRVlTKQogICAgaWYgYm9vbChsKSAhPSBib29sKHUpIG9yIGJvb2wobDIpICE9IGJvb2wodTIpIG9yIChsMiBhbmQgbm90IGwpOgogICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoJ0luY29tcGxldGUgYnV0dG9uIHBhaXInKQogICAgcGFpcnMgPSB0dXBsZSgoYSxiKSBmb3IgYSxiIGluICgobCx1KSwobDIsdTIpKSBpZiBhKQogICAgaWYgYW55KG5vdCB1cmxfc2lnKGIpIG9yIGxlbihhKT4xNDIgb3IgYW55KG9yZChjKTwzMiBmb3IgYyBpbiBhKSBmb3IgYSxiIGluIHBhaXJzKToKICAgICAgICByYWlzZSBWYWx1ZUVycm9yKCdJbnZhbGlkIGJ1dHRvbiBsYWJlbCBvciBVUkwnKQogICAgaWYgbGVuKHNldCgoYSx1cmxfc2lnKGIpKSBmb3IgYSxiIGluIHBhaXJzKSkgIT0gbGVuKHBhaXJzKToKICAgICAgICByYWlzZSBWYWx1ZUVycm9yKCdEdXBsaWNhdGUgYnV0dG9ucycpCiAgICByZXR1cm4gcGFpcnMKCmRlZiBoYXNfbWFya3VwKG1lc3NhZ2UpOgogICAgcmV0dXJuIGdldGF0dHIobWVzc2FnZSwncmVwbHlfbWFya3VwJyxOb25lKSBpcyBub3QgTm9uZQoKZGVmIG1hcmt1cF9tYXRjaGVzKG1lc3NhZ2UscGFpcnMpOgogICAgaWYgbm90IHBhaXJzOgogICAgICAgIHJldHVybiBUcnVlCiAgICBtYXJrdXAgPSBnZXRhdHRyKG1lc3NhZ2UsJ3JlcGx5X21hcmt1cCcsTm9uZSkKICAgIHJvd3MgPSBnZXRhdHRyKG1hcmt1cCwncm93cycsTm9uZSkgb3IgW10KICAgIGlmIGxlbihyb3dzKSAhPSAxOgogICAgICAgIHJldHVybiBGYWxzZQogICAgYnV0dG9ucyA9IGdldGF0dHIocm93c1swXSwnYnV0dG9ucycsTm9uZSkgb3IgW10KICAgIGlmIGxlbihidXR0b25zKSAhPSBsZW4ocGFpcnMpOgogICAgICAgIHJldHVybiBGYWxzZQogICAgZm9yIGJ0biwobGFiZWwsdXJsKSBpbiB6aXAoYnV0dG9ucyxwYWlycyk6CiAgICAgICAgcGF5bG9hZCA9IGdldGF0dHIoYnRuLCd0eXBlJyxOb25lKQogICAgICAgIGFjdHVhbCA9IGdldGF0dHIoYnRuLCd1cmwnLE5vbmUpIG9yIGdldGF0dHIocGF5bG9hZCwndXJsJyxOb25lKQogICAgICAgIGlmIGdldGF0dHIoYnRuLCd0ZXh0JyxOb25lKSAhPSBsYWJlbCBvciB1cmxfc2lnKGFjdHVhbCkgIT0gdXJsX3NpZyh1cmwpOgogICAgICAgICAgICByZXR1cm4gRmFsc2UKICAgIHJldHVybiBUcnVlCgpkZWYgYm90X3NldHRpbmdzKCk6CiAgICBpbXBvcnQgb3MKICAgIHRva2VuID0gb3MuZW52aXJvbi5nZXQoJ1BVQkxJU0hFUl9JTkxJTkVfQk9UX1RPS0VOJywnJykuc3RyaXAoKQogICAgbmFtZSA9IG9zLmVudmlyb24uZ2V0KCdQVUJMSVNIRVJfSU5MSU5FX0JPVF9VU0VSTkFNRScsJycpLnN0cmlwKCkubHN0cmlwKCdAJykubG93ZXIoKQogICAgaWYgbm90IHRva2VuIG9yIG5vdCBuYW1lIG9yIG5hbWUgPT0gJ3B1Ymxpc2hlcl9idXR0b25fdGVzdF9ib3QnOgogICAgICAgIHJhaXNlIFZhbHVlRXJyb3IoJ1Byb2R1Y3Rpb24gaW5saW5lIGJvdCBub3QgY29uZmlndXJlZCcpCiAgICByZXR1cm4gdG9rZW4sbmFtZQoKYXN5bmMgZGVmIHNlbmRfaW5saW5lX3Bob3RvKHVzZXIsY2hhbm5lbCxjb250ZW50LHBob3RvLHRhcmdldCxlbnRpdGllcyxwYWlycyx2YWxpZGF0ZSxlbnRpdHlfc2lnbmF0dXJlKToKICAgICIiIk5vIGRpcmVjdCB1c2VyIG1hcmt1cCBlZGl0cywgbm8gcmVwbGFjZW1lbnQsIG5ldmVyIGZhbGxzIGJhY2sgdG8gcGxhaW4gc2VuZC4iIiIKICAgIGltcG9ydCBhc3luY2lvLG9zLHV1aWQKICAgIGZyb20gdGVsZXRob24gaW1wb3J0IFRlbGVncmFtQ2xpZW50LEJ1dHRvbixldmVudHMsZnVuY3Rpb25zLHR5cGVzCiAgICBmcm9tIHRlbGV0aG9uLnNlc3Npb25zIGltcG9ydCBTdHJpbmdTZXNzaW9uCiAgICB0b2tlbixuYW1lPWJvdF9zZXR0aW5ncygpCiAgICBib3Q9VGVsZWdyYW1DbGllbnQoU3RyaW5nU2Vzc2lvbigpLGludChvcy5lbnZpcm9uWydURUxFR1JBTV9BUElfSUQnXSksb3MuZW52aXJvblsnVEVMRUdSQU1fQVBJX0hBU0gnXSkKICAgIG5vbmNlPSdwdWJsaXNoZXItJyt1dWlkLnV1aWQ0KCkuaGV4CiAgICB0cnk6CiAgICAgICAgYm90LmZsb29kX3NsZWVwX3RocmVzaG9sZD0wCiAgICAgICAgYXdhaXQgYm90LnN0YXJ0KGJvdF90b2tlbj10b2tlbikKICAgICAgICBib3RfbWU9YXdhaXQgYm90LmdldF9tZSgpCiAgICAgICAgaWYgKGJvdF9tZS51c2VybmFtZSBvciAnJykubG93ZXIoKSE9bmFtZSBvciBub3QgYm90X21lLmJvdDoKICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdQcm9kdWN0aW9uIGJvdCBpZGVudGl0eSBtaXNtYXRjaCcpCiAgICAgICAgbWU9YXdhaXQgdXNlci5nZXRfbWUoKQogICAgICAgIEBib3Qub24oZXZlbnRzLklubGluZVF1ZXJ5KQogICAgICAgIGFzeW5jIGRlZiBhbnN3ZXIoZXZlbnQpOgogICAgICAgICAgICBpZiBldmVudC5zZW5kZXJfaWQhPW1lLmlkIG9yIGV2ZW50LnRleHQhPW5vbmNlOgogICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAgIHBob3RvLnNlZWsoMCkKICAgICAgICAgICAgcmVzdWx0PWF3YWl0IGV2ZW50LmJ1aWxkZXIucGhvdG8ocGhvdG8saWQ9bm9uY2UsdGV4dD1jb250ZW50LHBhcnNlX21vZGU9Tm9uZSxidXR0b25zPVtCdXR0b24udXJsKGEsYikgZm9yIGEsYiBpbiBwYWlyc10pCiAgICAgICAgICAgIHJlc3VsdC5zZW5kX21lc3NhZ2UuZW50aXRpZXM9bGlzdChlbnRpdGllcyBvciBbXSkKICAgICAgICAgICAgYXdhaXQgZXZlbnQuYW5zd2VyKFtyZXN1bHRdLGNhY2hlX3RpbWU9MCxwcml2YXRlPVRydWUpCiAgICAgICAgcmVzdWx0cz1hd2FpdCBhc3luY2lvLndhaXRfZm9yKHVzZXIoZnVuY3Rpb25zLm1lc3NhZ2VzLkdldElubGluZUJvdFJlc3VsdHNSZXF1ZXN0KGJvdD1hd2FpdCB1c2VyLmdldF9pbnB1dF9lbnRpdHkobmFtZSkscGVlcj1jaGFubmVsLHF1ZXJ5PW5vbmNlLG9mZnNldD0nJykpLHRpbWVvdXQ9NjApCiAgICAgICAgaWYgbGVuKHJlc3VsdHMucmVzdWx0cykhPTE6CiAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcignVW5leHBlY3RlZCBpbmxpbmUgcmVzdWx0IGNvdW50JykKICAgICAgICBzZWxlY3RlZD1yZXN1bHRzLnJlc3VsdHNbMF0KICAgICAgICBpZiBzZWxlY3RlZC5pZCE9bm9uY2Ugb3Igbm90IGdldGF0dHIoc2VsZWN0ZWQsJ3Bob3RvJyxOb25lKToKICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdJbmxpbmUgcGhvdG8gcmVzdWx0IG1pc3NpbmcnKQogICAgICAgIHBheWxvYWQ9c2VsZWN0ZWQuc2VuZF9tZXNzYWdlCiAgICAgICAgaWYgcGF5bG9hZC5tZXNzYWdlIT1jb250ZW50IG9yIGVudGl0eV9zaWduYXR1cmUocGF5bG9hZC5lbnRpdGllcykhPWVudGl0eV9zaWduYXR1cmUoZW50aXRpZXMpIG9yIG5vdCBtYXJrdXBfbWF0Y2hlcyhwYXlsb2FkLHBhaXJzKToKICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdJbmxpbmUgY29udGVudCBkaWZmZXJzIGJlZm9yZSBzZW5kJykKICAgICAgICBpZiBub3QgdmFsaWRhdGUoKToKICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdSb3cvZm9ybWF0L3RpbWUgY2hhbmdlZCBiZWZvcmUgaW5saW5lIHNlbmQnKQogICAgICAgIHJlc3BvbnNlPWF3YWl0IHVzZXIoZnVuY3Rpb25zLm1lc3NhZ2VzLlNlbmRJbmxpbmVCb3RSZXN1bHRSZXF1ZXN0KHBlZXI9Y2hhbm5lbCxxdWVyeV9pZD1yZXN1bHRzLnF1ZXJ5X2lkLGlkPXNlbGVjdGVkLmlkLHJhbmRvbV9pZD1pbnQuZnJvbV9ieXRlcyhvcy51cmFuZG9tKDgpLCdsaXR0bGUnLHNpZ25lZD1UcnVlKSxzY2hlZHVsZV9kYXRlPXRhcmdldCkpCiAgICAgICAgdXBkYXRlcz1saXN0KGdldGF0dHIocmVzcG9uc2UsJ3VwZGF0ZXMnLFtdKSBvciBbXSkKICAgICAgICBpZiBnZXRhdHRyKHJlc3BvbnNlLCd1cGRhdGUnLE5vbmUpIGlzIG5vdCBOb25lOgogICAgICAgICAgICB1cGRhdGVzLmFwcGVuZChyZXNwb25zZS51cGRhdGUpCiAgICAgICAgbWVzc2FnZXM9W3UubWVzc2FnZSBmb3IgdSBpbiB1cGRhdGVzIGlmIGlzaW5zdGFuY2UodSx0eXBlcy5VcGRhdGVOZXdTY2hlZHVsZWRNZXNzYWdlKV0KICAgICAgICBpZiBsZW4obWVzc2FnZXMpIT0xOgogICAgICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoJ1NjaGVkdWxlZCBJRCBub3QgY29uZmlybWVkIGluIHNlbmQgYWNrbm93bGVkZ21lbnQnKQogICAgICAgIG1zZz1tZXNzYWdlc1swXQogICAgICAgIGlmIGdldGF0dHIoZ2V0YXR0cihtc2csJ3Bob3RvJyxOb25lKSwnaWQnLE5vbmUpIT1zZWxlY3RlZC5waG90by5pZDoKICAgICAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCdTY2hlZHVsZWQgcGhvdG8gSUQgZGlmZmVycycpCiAgICAgICAgcmV0dXJuIG1zZwogICAgZmluYWxseToKICAgICAgICBhd2FpdCBib3QuZGlzY29ubmVjdCgpCg==' | base64 -d > /tmp/inline_buttons.py
+          PYTHONPATH=/tmp python3 - <<'PY'
+          import asyncio, io, os, urllib.request
+          from datetime import datetime, timedelta, timezone
+          from zoneinfo import ZoneInfo
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo, markup_matches
+          def utf16(s): return len(s.encode('utf-16-le'))//2
+          def sig(es):
+              return [(type(e).__name__,e.offset,e.length,getattr(e,'url',None)) for e in es or []]
+          async def main():
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  if not await user.is_user_authorized(): raise RuntimeError('User session not authorized')
+                  target=await user.get_entity('germany_ukraina')
+                  if not isinstance(target,types.Channel) or (target.username or '').lower()!='germany_ukraina':
+                      raise RuntimeError('Test target mismatch')
+                  channel=await user.get_input_entity(target)
+                  async def queue():
+                      return (await user(functions.messages.GetScheduledHistoryRequest(peer=channel,hash=0))).messages
+                  marker='myBERLIN MEDIA TEST '+os.environ['GITHUB_RUN_ID']
+                  if any(marker in (m.message or '') for m in await queue()):
+                      raise RuntimeError('Already scheduled; no duplicate sent')
+                  head='Проверка фото, текста и двух кнопок.'
+                  tail='Подробнее'
+                  prefix=marker+'\n'
+                  content=prefix+head+'\n'+tail
+                  entities=[types.MessageEntityBold(utf16(prefix),utf16(head)),types.MessageEntityTextUrl(utf16(prefix+head+'\n'),utf16(tail),'https://myberlin.online/berlin-life')]
+                  pairs=(('На сайт','https://myberlin.online/berlin-life'),('Telegram-канал','https://t.me/myBerlin_online'))
+                  with urllib.request.urlopen('https://static.tildacdn.com/tila3665-3861-4232-b936-363932303662/0001-edd449003260411.png',timeout=25) as f:
+                      data=f.read(8000001)
+                  if not data.startswith(b'\x89PNG\r\n\x1a\n') or len(data)>8000000:
+                      raise RuntimeError('Approved image unavailable')
+                  photo=io.BytesIO(data); photo.name='berlin-brandenburger-tor.png'
+                  when=(datetime.now(timezone.utc)+timedelta(minutes=30)).replace(microsecond=0)
+                  msg=await send_inline_photo(user,channel,content,photo,when,entities,pairs,lambda:True,sig)
+                  matches=[m for m in await queue() if m.id==msg.id and m.message==content and m.date==when]
+                  if len(matches)!=1: raise RuntimeError('Scheduled record not independently verified; do not retry blindly')
+                  m=matches[0]
+                  bot=await user.get_entity('myBERLIN_media_bot')
+                  if not m.photo or sig(m.entities)!=sig(entities) or not markup_matches(m,pairs) or m.via_bot_id!=bot.id:
+                      raise RuntimeError('Scheduled record exists but expected content/markup/bot mismatch; no deletion')
+                  print('PASS: test channel @germany_ukraina; scheduled ID',m.id,'Berlin time',when.astimezone(ZoneInfo('Europe/Berlin')).isoformat(),'photo, bold text, hyperlink, two buttons, @myBERLIN_media_bot confirmed. Left for review.')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
           PY
