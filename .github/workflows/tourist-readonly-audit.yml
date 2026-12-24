@@ -1,4 +1,4 @@
-name: Tourist scheduled posts and personal channel history – read-only
+name: Tourist final independent two-button audit
 on:
   push:
     branches: [tourist-readonly-audit-20261224]
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Verify scheduled posts and look up related public posts
+      - name: Verify exactly ten scheduled posts and approved two-row pairs
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
@@ -23,13 +23,24 @@ jobs:
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
         run: |
           python3 - <<'PY'
-          import asyncio,os,json
+          import asyncio,json,os
           from zoneinfo import ZoneInfo
           import gspread
           from google.oauth2.service_account import Credentials
           from telethon import TelegramClient,types,functions
           from telethon.sessions import StringSession
           from publisher_safety import parse_schedule
+          from inline_buttons import url_sig
+          expected=dict([["1",[["Ещё немного о Берлине","https://t.me/myBerlin_online/971"],["Безопасный Новый год","https://myberlin.online/berlin-life/silvester-sicherheit"]]],["3",[["Ещё немного о Берлине","https://t.me/myBerlin_online/662"],["3 января: Как найти в себе ресурс","https://myberlin.online/?event=H-20270103-0048"]]],["2",[["Ещё немного о Берлине","https://t.me/myBerlin_online/2029"],["10 января: Тайны китайской метафизики","https://myberlin.online/?event=H-20270110-0049"]]],["4",[["Ещё немного о Берлине","https://t.me/myBerlin_online/2765"],["23 января: Внутренняя опора","https://myberlin.online/?event=H-20270123-0042"]]],["5",[["Ещё немного о Берлине","https://t.me/myBerlin_online/1504"],["Блошиные рынки Берлина","https://myberlin.online/shopping/flohmarkt"]]],["6",[["Ещё немного о Берлине","https://t.me/myBerlin_online/2225"],["Мэр Берлина: кто управляет городом","https://myberlin.online/berlin-life/berlin-regierender-buergermeister"]]],["7",[["Ещё немного о Берлине","https://t.me/myBerlin_online/1462"],["Почему опасен Гёрлицер-парк","https://myberlin.online/berlin-life/gorlitzer-park"]]],["8",[["Ещё немного о Берлине","https://t.me/myBerlin_online/2203"],["Бремен: город с живой историей","https://myberlin.online/germany-life/bremen"]]],["9",[["Ещё немного о Берлине","https://t.me/myBerlin_online/2205"],["Берлинские парки и сады","https://myberlin.online/berlin-life/gardens"]]],["10",[["Ещё немного о Берлине","https://t.me/myBerlin_online/5"],["Мифы о немцах","https://myberlin.online/germany-life/germans-stereotypes"]]]])
+          def two(m,pairs):
+              rs=getattr(getattr(m,'reply_markup',None),'rows',None) or []
+              if len(rs)!=2:return False
+              for r,(label,url) in zip(rs,pairs):
+                  if len(r.buttons)!=1:return False
+                  b=r.buttons[0]
+                  actual=getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)
+                  if b.text!=label or url_sig(actual)!=url_sig(url):return False
+              return True
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']), scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])
               sh=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840005)
@@ -40,35 +51,20 @@ jobs:
                   await c.connect();assert await c.is_user_authorized()
                   dest=await c.get_entity('BerlinTour')
                   assert isinstance(dest,types.Channel) and dest.username.lower()=='berlintour'
-                  rights=await c.get_permissions(dest,'me')
-                  print('RIGHTS',rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)))
                   q=(await c(functions.messages.GetScheduledHistoryRequest(peer=dest,hash=0))).messages
                   ids={int(r['Telegram ID']) for r in rows}
+                  assert len(ids)==len(rows)==len(q)==10 and {m.id for m in q}==ids
+                  ok=0
                   for r in rows:
                       d=parse_schedule(r['Дата'],r['Время'],ZoneInfo('Europe/Berlin'))
                       n=[m for m in q if m.id==int(r['Telegram ID'])]
-                      ok=len(n)==1 and n[0].date==d and n[0].message==r['Текст'] and bool(n[0].photo)
-                      if not ok:
-                          print('MISMATCH',r['ID']);continue
-                      m=n[0]
-                      pairs=[(b.text,getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)) for row in getattr(m.reply_markup,'rows',[]) for b in row.buttons]
-                      print('SCHEDULE',r['ID'],m.id,d.isoformat(),'photo',bool(m.photo),'text_exact',ok,'UTF16',len(m.message.encode('utf-16-le'))//2,'buttons',pairs,'custom_emoji',sum(isinstance(e,types.MessageEntityCustomEmoji) for e in m.entities or []))
-                  print('QUEUE',len(rows),len(q),'extra',sorted({m.id for m in q}-ids))
-                  personal=await c.get_entity('myBerlin_online')
-                  assert isinstance(personal,types.Channel) and personal.username.lower()=='myberlin_online'
-                  for term in ['цитадель','Zitadelle','анатом','история медицины','Museum der Dinge','дизайн','Нефертити','Елизавета Кристина','Schloss','Нойкёльн','Neukölln','Жандарменмаркт','Gendarmenmarkt','музыка','Гумбольдт','Сильвестр','фейерверк','Фридрих Великий','Museum','парк']:
-                      found=0
-                      async for m in c.iter_messages(personal,search=term,limit=6):
-                          if not isinstance(m,types.Message) or not m.post or not m.message:continue
-                          title=' '.join(m.message.splitlines())[:240]
-                          print('PUBLIC',term,m.id,m.date.astimezone(ZoneInfo('Europe/Berlin')).isoformat(),title)
-                          found+=1
-                      print('SEARCH',term,found)
-                      await asyncio.sleep(.2)
-                  for m in await c.get_messages(personal,ids=[1185,1186,1190,1634,1388,1504,1462,2225,2403,2203,2029,1937,2703,349,283,277,194,3266,1823,1725,2804]):
-                      if isinstance(m,types.Message) and m.post and m.message:
-                          print('CANDIDATE',m.id,' '.join(m.message.splitlines())[:550])
-                  print('READ_ONLY_COMPLETE')
+                      pairs=expected[str(r['ID'])]
+                      configured=[[r['Текст кнопки'],r['Ссылка кнопки']],[r['Текст кнопки 2'],r['Ссылка кнопки 2']]]
+                      good=len(n)==1 and n[0].date==d and n[0].message==r['Текст'] and bool(n[0].photo) and two(n[0],pairs) and configured==pairs and len([m for m in q if m.message==r['Текст'] and m.date==d])==1
+                      print('VERIFY',r['ID'],r['Telegram ID'],d.isoformat(),'two rows exact',good)
+                      ok+=int(good)
+                  assert ok==10
+                  print('TOTAL',ok,'scheduled rows',len(rows),'queue',len(q),'NO WRITES')
               finally: await c.disconnect()
           asyncio.run(main())
           PY
