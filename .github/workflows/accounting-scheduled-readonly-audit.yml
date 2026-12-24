@@ -70,6 +70,17 @@ jobs:
                   tax=await client.get_entity('nalogi_de')
                   assert isinstance(tax,types.Channel) and (tax.username or '').lower()=='nalogi_de'
                   tq=(await client(functions.messages.GetScheduledHistoryRequest(peer=tax,hash=0))).messages
+                  sheet_ids={int(r['Telegram ID']) for r in taxrows}
+                  for m in tq:
+                      pairs=[(b.text,getattr(b,'url',None)) for row in getattr(m.reply_markup,'rows',[]) for b in row.buttons]
+                      print('TAX BUTTONS',m.id,'date',m.date.isoformat(),'UTF16',len(m.message.encode('utf-16-le'))//2,'photo',bool(m.photo),'pairs',pairs,'sheet',m.id in sheet_ids)
+                      if m.id not in sheet_ids: print('EXTRA TAX',m.id,m.date.isoformat(),m.message.splitlines()[0][:180])
+                  for entity in [c,tax]:
+                      result=await client.get_messages(entity,limit=0)
+                      print('PUBLISHED TOTAL',entity.username,result.total)
+                  old=await client.get_messages(c,ids=list(range(400,422)))
+                  for i,m in zip(range(400,422),old):
+                      print('SALDO PUBLIC',i,'EXISTS' if isinstance(m,types.Message) and m.post else 'MISSING')
                   valid=[]
                   for r in taxrows:
                       d=parse_schedule(r['Дата'],r['Время'],ZoneInfo('Europe/Berlin'))
