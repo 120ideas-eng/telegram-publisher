@@ -1,0 +1,212 @@
+name: HORIZONT Sofia move and parcel reserve – approved precise changes
+on:
+  push:
+    branches: [horizont-move-12-reserve-8-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/horizont-move-12-reserve-8-20261224' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Move exact Sofia scheduled ID to Jan 4 and reserve only exact unpublished parcel ID
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+        run: |
+          python3 - <<'PY'
+          import asyncio, hashlib, io, os, json
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+          from telethon.errors import RPCError
+          from inline_buttons import send_inline_photo, markup_matches
+          from photo_drive import find_photo_by_url
+          
+          RESERVE=["8","5.1.2027","5:30:00","📱 «Ваша посылка задержана. Доплатите 1,99 €...»\n\nПолучали такое сообщение? Даже если сумма кажется смешной, не торопитесь платить. Откройте приложение службы доставки самостоятельно и проверьте статус отправления. Не вводите банковские данные по ссылке из неожиданного SMS.\n\nИменно такие практические вещи мы хотим обсуждать на наших встречах по цифровой грамотности. В прошлом году мы провели 12 занятий по программе Ich digital. Всего на наших встречах было 107 гостей, многие приходили к нам не один раз.\n\nВ этом году планируем продолжать занятия: от повседневных цифровых инструментов до безопасности и искусственного интеллекта. Ставьте сердечко, если придёте! ❤️\n\n🌍 Integrationsplattform HORIZONT e.V.\nЛюди • Возможности • Идеи\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","HorizontHilfe","Запланировано","292","","https://drive.google.com/file/d/1Ri86KHecEbTbcrxBBFOp5jUAqy8D5oY9/view","","","","",""]
+          SOFIA=["12","08.01.2027","05:30:00","🌸 Приглашаем познакомиться с китайской метафизикой!\n\nВступительная лекция школы восточных учений Enoya\n\nВместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.\n\nВ программе:\n• Фен-шуй и организация пространства\n• Ба-цзы и анализ жизненных потенциалов\n• Китайские прогнозы и коррекция\n• Основные школы и направления восточных учений\n\nЭто возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.\n\nТакже обсудим расписание будущих занятий и сформируем учебную группу.\n\n📅 10.01.2027, воскресенье\n⏰ 16:00–18:00\n📍 Raum für Beteiligung, Dominicusstraße 11, 10823 Berlin (Schöneberg)\n💶 Участие бесплатное в рамках проекта HORIZONT\n\n📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте\n\nБудем рады встрече! 🌸\n\n🌍 Integrationsplattform HORIZONT e.V.\nЛюди • Возможности • Идеи\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","HorizontHilfe","Запланировано","297","","https://drive.google.com/file/d/1N8WJEvjSG70VrE_jsw56DQavBexa1J-R/view","","Календарь встреч HORIZONT’а","https://myberlin.online/calendar","Полистать канал о Берлине","https://t.me/myBerlin_online"]
+          TZ=ZoneInfo('Europe/Berlin')
+          OLD_DATE=datetime(2027,1,8,5,30,tzinfo=TZ)
+          NEW_DATE=datetime(2027,1,4,5,30,tzinfo=TZ)
+          RESERVE_DATE=datetime(2027,1,5,5,30,tzinfo=TZ)
+          SOFIA_ID=297
+          RESERVE_ID=292
+          PAIRS=(('Календарь встреч HORIZONT’а','https://myberlin.online/calendar'),('Полистать канал о Берлине','https://t.me/myBerlin_online'))
+          NEW_PHOTO_SHA='9e35da88d4420010de75ecf5fb366579a45478b64aafa6239533be3caf565d11'
+          NOTE='Контент-резерв; прежний слот 05.01.2027 05:30 (Europe/Berlin), неопубликованный Telegram ID292 снят.'
+          def sig(es): return sorted(bytes(e) for e in es or [])
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def safe_time(d): return (d-datetime.now(TZ)).total_seconds()>7200
+          def readrow(sh,n): return (sh.row_values(n)+['']*14)[:14]
+          def findrow(sh,id): 
+              a=[i for i,v in enumerate(sh.col_values(1),1) if v==id]
+              assert len(a)==1,'row ID missing or duplicated'
+              return a[0]
+          def verifyrow(sh,n,row): return readrow(sh,n)==row
+          def positive_delete_ack(res,id):
+              u=list(getattr(res,'updates',[]) or [])
+              if getattr(res,'update',None) is not None: u.append(res.update)
+              a=[x for x in u if isinstance(x,types.UpdateDeleteScheduledMessages) and id in x.messages]
+              return len(a)==1 and not getattr(a[0],'sent_messages',None)
+          def no_table_conflict(sh,n):
+              for i,r in enumerate(sh.get_all_records(numericise_ignore=['all']),2):
+                  if i==n or r.get('Статус') not in ('Запланировано','Готов','Отправляется'):continue
+                  from publisher_safety import parse_schedule
+                  try: d=parse_schedule(r['Дата'],r['Время'],TZ)
+                  except (ValueError,TypeError):continue
+                  if d==NEW_DATE:return False
+              return True
+          async def main():
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              successful=[]
+              errors=[]
+              try:
+                  assert safe_time(OLD_DATE) and safe_time(NEW_DATE) and safe_time(RESERVE_DATE),'date too close'
+                  await user.connect()
+                  user.flood_sleep_threshold=0
+                  assert await user.is_user_authorized(),'session unauthorized'
+                  dest=await user.get_entity('HorizontHilfe')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='horizonthilfe','channel mismatch'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)),'no rights'
+                  bot=await user.get_entity('myBERLIN_media_bot')
+                  assert isinstance(bot,types.User) and bot.bot and (bot.username or '').lower()=='myberlin_media_bot','wrong bot'
+                  credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sh=gspread.authorize(credentials).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
+                  assert sh.title=='2. HORIZONT','wrong sheet'
+                  async def queue():
+                      res=await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert hasattr(res,'messages'),'queue unavailable'
+                      return res.messages
+                  # First move the exact Sofia scheduled ID using native date-only edit.
+                  try:
+                      n=findrow(sh,SOFIA[0])
+                      assert verifyrow(sh,n,SOFIA),'Sofia row changed'
+                      assert no_table_conflict(sh,n),'target date/time conflict in sheet'
+                      q=await queue()
+                      matches=[m for m in q if m.id==SOFIA_ID]
+                      assert len(matches)==1,'Sofia ID absent or ambiguous'
+                      m=matches[0]
+                      assert m.date in (OLD_DATE,NEW_DATE) and m.message==SOFIA[3] and m.photo and m.via_bot_id==bot.id and markup_matches(m,PAIRS),'original Sofia changed'
+                      assert len([r for r in q if r.message==SOFIA[3]])==1,'Sofia duplicate'
+                      assert not [r for r in q if r.id!=SOFIA_ID and r.date==NEW_DATE],'target conflict in Telegram'
+                      old_ent=sig(m.entities)
+                      photo_id=m.photo.id
+                      photo_bytes=await user.download_media(m,bytes)
+                      assert photo_bytes,'photo unavailable'
+                      print('VERIFY SOFIA ORIGINAL',SOFIA_ID,m.date.isoformat(),'photo ID',photo_id,'entities',len(m.entities or []))
+                      if m.date==OLD_DATE:
+                          assert verifyrow(sh,n,SOFIA) and no_table_conflict(sh,n) and safe_time(NEW_DATE),'row/target/time changed'
+                          q=await queue();orig=[r for r in q if r.id==SOFIA_ID]
+                          assert len(orig)==1 and orig[0].date==OLD_DATE and orig[0].message==SOFIA[3] and orig[0].photo.id==photo_id and sig(orig[0].entities)==old_ent and markup_matches(orig[0],PAIRS) and not [r for r in q if r.date==NEW_DATE],'Sofia changed before edit'
+                          try:
+                              await user(functions.messages.EditMessageRequest(peer=chan,id=SOFIA_ID,schedule_date=NEW_DATE))
+                          except RPCError as exc:
+                              print('Native date edit RPC response:',type(exc).__name__)
+                          # Re-read even after RPC exception. Never blindly resend after uncertain edit.
+                      q=await queue();a=[r for r in q if r.id==SOFIA_ID]
+                      if len(a)==1 and a[0].date==OLD_DATE and a[0].message==SOFIA[3] and a[0].photo and a[0].photo.id==photo_id and sig(a[0].entities)==old_ent and markup_matches(a[0],PAIRS) and not [r for r in q if r.date==NEW_DATE] and len([r for r in q if r.message==SOFIA[3]])==1:
+                          # Native date edit was definitively not applied. The user's approved move
+                          # is achieved by a verified replacement; original remains until new checks pass.
+                          print('Native edit not applied; exact old schedule still intact. Using approved isolated move.')
+                          assert verifyrow(sh,n,SOFIA) and safe_time(NEW_DATE) and no_table_conflict(sh,n),'row/target changed'
+                          photo=find_photo_by_url(SOFIA[8])
+                          assert photo and digest(photo.getvalue())==NEW_PHOTO_SHA,'approved source changed'
+                          new_id=None
+                          async def oldmatches(q):
+                              old=[r for r in q if r.id==SOFIA_ID]
+                              return len(old)==1 and old[0].date==OLD_DATE and old[0].message==SOFIA[3] and old[0].photo and old[0].photo.id==photo_id and sig(old[0].entities)==old_ent and markup_matches(old[0],PAIRS)
+                          async def verified_new(r):
+                              if not (r.id==new_id and r.date==NEW_DATE and r.message==SOFIA[3] and r.photo and r.via_bot_id==bot.id and sig(r.entities)==old_ent and markup_matches(r,PAIRS)):return False
+                              return digest(await user.download_media(r,bytes))==digest(photo_bytes)
+                          async def rollback(q):
+                              if not await oldmatches(q) or not safe_time(NEW_DATE):return False
+                              cand=[r for r in q if r.id!=SOFIA_ID and r.date==NEW_DATE and r.message==SOFIA[3] and r.via_bot_id==bot.id and markup_matches(r,PAIRS)]
+                              if new_id is not None: cand=[r for r in cand if r.id==new_id]
+                              if not cand:return True
+                              if len(cand)!=1:return False
+                              mid=cand[0].id
+                              res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                              q2=await queue()
+                              return positive_delete_ack(res,mid) and await oldmatches(q2) and not any(r.id==mid for r in q2)
+                          try:
+                              sent=await send_inline_photo(user,chan,SOFIA[3],photo,NEW_DATE,list(m.entities or []),PAIRS,lambda:verifyrow(sh,n,SOFIA) and safe_time(NEW_DATE),sig)
+                              new_id=sent.id
+                              q=await queue();new=[r for r in q if r.id==new_id]
+                              assert len(new)==1 and await verified_new(new[0]) and await oldmatches(q) and len([r for r in q if r.message==SOFIA[3]])==2,'replacement mismatch'
+                              assert verifyrow(sh,n,SOFIA) and safe_time(NEW_DATE) and no_table_conflict(sh,n),'row changed before removal'
+                          except Exception:
+                              print('Move fallback failed; rollback new only',new_id)
+                              try: print('Rollback confirmed',await rollback(await queue()))
+                              except Exception: print('REVIEW rollback uncertain; do not retry')
+                              raise
+                          print('Verified exact move replacement',SOFIA_ID,'->',new_id)
+                          res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[SOFIA_ID]))
+                          q=await queue();new=[r for r in q if r.id==new_id]
+                          assert positive_delete_ack(res,SOFIA_ID) and not any(r.id==SOFIA_ID for r in q) and len(new)==1 and await verified_new(new[0]),'old delete/new verification failed'
+                          final_id=new_id
+                      else:
+                          assert len(a)==1,'Sofia edit ID missing'
+                          moved=a[0]
+                          assert moved.date==NEW_DATE and moved.message==SOFIA[3] and moved.photo.id==photo_id and moved.via_bot_id==bot.id and sig(moved.entities)==old_ent and markup_matches(moved,PAIRS),'moved Sofia differs – review, no new send'
+                          assert digest(await user.download_media(moved,bytes))==digest(photo_bytes),'moved photo differs'
+                          final_id=SOFIA_ID
+                      assert len([r for r in q if r.message==SOFIA[3]])==1 and not [r for r in q if r.id!=final_id and r.date==NEW_DATE],'not unique after move'
+                      assert verifyrow(sh,n,SOFIA),'sheet changed after successful move'
+                      expected=list(SOFIA);expected[1]='04.01.2027';expected[6]=str(final_id)
+                      serial=(NEW_DATE.date()-datetime(1899,12,30).date()).days
+                      sh.batch_update([{'range':f'B{n}','values':[[serial]]},{'range':f'G{n}','values':[[str(final_id)]]}],value_input_option='RAW')
+                      assert verifyrow(sh,n,expected),'Sofia table readback mismatch'
+                      print('PASS SOFIA',final_id,'2027-01-04T05:30:00+01:00 exact photo, text, links, 2 buttons, sheet verified')
+                      successful.append('Sofia')
+                  except Exception as exc:
+                      print('REVIEW SOFIA',type(exc).__name__,str(exc) if isinstance(exc,AssertionError) else '')
+                      errors.append('Sofia')
+                  # Independent approved removal of the exact unpublished parcel post.
+                  try:
+                      n=findrow(sh,RESERVE[0])
+                      assert verifyrow(sh,n,RESERVE),'reserve row changed'
+                      q=await queue();a=[r for r in q if r.id==RESERVE_ID]
+                      assert len(a)==1 and a[0].date==RESERVE_DATE and a[0].message==RESERVE[3] and a[0].photo and not a[0].reply_markup,'reserve scheduled ID/content differs'
+                      assert len([r for r in q if r.message==RESERVE[3] and r.date==RESERVE_DATE])==1,'reserve duplicate'
+                      assert verifyrow(sh,n,RESERVE) and safe_time(RESERVE_DATE),'reserve row changed before removal'
+                      print('VERIFIED RESERVE',RESERVE_ID,RESERVE_DATE.isoformat(),'only scheduled record')
+                      res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[RESERVE_ID]))
+                      q=await queue()
+                      assert positive_delete_ack(res,RESERVE_ID) and not any(r.id==RESERVE_ID or (r.message==RESERVE[3] and r.date==RESERVE_DATE) for r in q),'reserve removal not confirmed'
+                      assert verifyrow(sh,n,RESERVE),'reserve row changed after removal'
+                      # Only clear old slot and Telegram ID; update allowed status and a note;
+                      # never write H, keep all existing text, photo link, style and links.
+                      sh.spreadsheet.batch_update({'requests':[
+                        {'updateCells':{'range':{'sheetId':sh.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':1,'endColumnIndex':3},'rows':[{'values':[{},{}]}],'fields':'userEnteredValue'}},
+                        {'updateCells':{'range':{'sheetId':sh.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':5,'endColumnIndex':6},'rows':[{'values':[{'userEnteredValue':{'stringValue':'Снято'},'note':NOTE}]}],'fields':'userEnteredValue,note'}},
+                        {'updateCells':{'range':{'sheetId':sh.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':6,'endColumnIndex':7},'rows':[{'values':[{}]}],'fields':'userEnteredValue'}}
+                      ]})
+                      expected=list(RESERVE);expected[1]=expected[2]=expected[6]='';expected[5]='Снято'
+                      assert verifyrow(sh,n,expected),'reserve sheet read-back mismatch'
+                      print('PASS RESERVE',RESERVE_ID,'removed only unsent scheduled, no scheduled duplicate; text/photo preserved, slot and Telegram ID cleared, status Снято, note Контент-резерв.')
+                      successful.append('Reserve')
+                  except Exception as exc:
+                      print('REVIEW RESERVE',type(exc).__name__,str(exc) if isinstance(exc,AssertionError) else '')
+                      errors.append('Reserve')
+                  print('RESULT',successful,errors)
+                  if errors: raise RuntimeError('One action needs review; do not rerun without reconciliation')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
