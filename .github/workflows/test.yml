@@ -1,4 +1,4 @@
-name: Telegram Publisher – isolated button test
+name: Telegram Publisher – isolated button and photo test
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Test buttons only in test channel
+      - name: Test one scheduled photo with formatting and two buttons
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -30,10 +30,12 @@ jobs:
           import asyncio
           import os
           import uuid
+          import io
+          import struct
+          import zlib
           from datetime import datetime, timedelta, timezone
           from urllib.parse import urlsplit
           from telethon import TelegramClient, Button, events, functions, types
-          from telethon.errors import RPCError
           from telethon.sessions import StringSession
 
           def url_signature(value):
@@ -82,12 +84,16 @@ jobs:
               user = TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]), api_id, api_hash)
               bot = None
               channel = None
-              marker = "HORIZONT BUTTON TEST " + uuid.uuid4().hex
+              marker = "HORIZONT PHOTO TWO BUTTONS TEST " + os.environ["GITHUB_RUN_ID"]
               when = (datetime.now(timezone.utc) + timedelta(days=2)).replace(microsecond=0)
-              label = "Подробнее"
-              url = "https://myberlin.online"
-              markup = user.build_reply_markup([Button.url(label, url)])
-              if not check_markup(markup, label, url, "LOCAL"):
+              caption = marker + "\nПроверка фото, текста и двух кнопок. Подробнее"
+              label = "На сайт"
+              url = "https://myberlin.online/kinder"
+              label2 = "Telegram-канал"
+              url2 = "https://t.me/myBerlin_online"
+              buttons = [Button.url(label, url), Button.url(label2, url2)]
+              markup = user.build_reply_markup(buttons)
+              if not all(check_markup(markup, l, u, "LOCAL") for l, u in [(label, url), (label2, url2)]):
                   raise RuntimeError("Local button representation not recognized; no Telegram writes attempted")
 
               async def queue():
@@ -102,10 +108,9 @@ jobs:
                       print(phase, "scheduled message not uniquely confirmed")
                       return None, False
                   msg = matches[0]
-                  ok = check_markup(getattr(msg, "reply_markup", None), label, url, phase)
+                  ok = all(check_markup(getattr(msg, "reply_markup", None), l, u, phase) for l, u in [(label, url), (label2, url2)])
                   return msg, ok
 
-              direct_ok = False
               inline_ok = False
               try:
                   await user.connect()
@@ -115,73 +120,68 @@ jobs:
                   if not isinstance(target, types.Channel) or (target.username or "").lower() != "germany_ukraina":
                       raise RuntimeError("Test channel mismatch")
                   channel = await user.get_input_entity(target)
+                  print("Confirmed test channel:", target.title, target.username)
+                  if any((m.message or "").startswith("HORIZONT PHOTO TWO BUTTONS TEST ") for m in await queue()):
+                      raise RuntimeError("One test post already exists; no duplicate sent")
                   me = await user.get_me()
-                  original = await user.send_message(channel, marker, schedule=when)
-                  msg, _ = await verify(marker, "BEFORE EDIT")
-                  if not msg or msg.id != original.id:
-                      raise RuntimeError("Test scheduled message not confirmed")
-                  try:
-                      await user(functions.messages.EditMessageRequest(
-                          peer=channel, id=original.id, message=marker,
-                          schedule_date=when, reply_markup=markup
-                      ))
-                  except RPCError as exc:
-                      print("Direct edit rejected:", type(exc).__name__)
-                  msg, direct_ok = await verify(marker, "AFTER EDIT")
-                  direct_ok = bool(direct_ok and msg and msg.id == original.id)
-                  print("DIRECT EDIT:", "PASS" if direct_ok else "NOT SUPPORTED")
-
                   token = os.environ.get("BUTTON_TEST_BOT_TOKEN", "").strip()
-                  if not direct_ok and token:
-                      bot = TelegramClient(StringSession(), api_id, api_hash)
-                      await bot.start(bot_token=token)
-                      bot_name = (await bot.get_me()).username
+                  if not token:
+                      raise RuntimeError("Missing test bot token; no scheduled write attempted")
+                  bot = TelegramClient(StringSession(), api_id, api_hash)
+                  await bot.start(bot_token=token)
+                  bot_name = (await bot.get_me()).username
+                  if bot_name != "publisher_button_test_bot":
+                      raise RuntimeError("Unexpected test bot; no scheduled write attempted")
 
-                      @bot.on(events.InlineQuery)
-                      async def answer(event):
-                          if event.sender_id != me.id or event.text != marker:
-                              return
-                          result = await event.builder.article(
-                              "HORIZONT test", text=marker + " INLINE",
-                              buttons=[Button.url(label, url)]
-                          )
-                          await event.answer([result], cache_time=0, private=True)
+                  def make_photo():
+                      def chunk(kind, data):
+                          return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+                      raw = (b"\x00" + bytes([20, 85, 140]) * 128) * 128
+                      data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 128, 128, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+                      stream = io.BytesIO(data)
+                      stream.name = "publisher-test.png"
+                      return stream
 
-                      results = await user(functions.messages.GetInlineBotResultsRequest(
-                          bot=await user.get_input_entity(bot_name), peer=channel,
-                          query=marker, offset=""
-                      ))
-                      if not results.results:
-                          raise RuntimeError("No inline result; check BotFather /setinline")
-                      selected_result = results.results[0]
-                      inline_message = getattr(selected_result, "send_message", None)
-                      print("INLINE RESULT message:", type(inline_message).__name__)
-                      if not check_markup(getattr(inline_message, "reply_markup", None),
-                                          label, url, "INLINE RESULT"):
-                          raise RuntimeError("Inline result lacks expected markup before scheduling")
-                      await user(functions.messages.SendInlineBotResultRequest(
-                          peer=channel, query_id=results.query_id,
-                          id=selected_result.id,
-                          random_id=int.from_bytes(os.urandom(8), "little", signed=True),
-                          schedule_date=when
-                      ))
-                      msg, inline_ok = await verify(marker + " INLINE", "SCHEDULED INLINE")
-                      print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
-                  if not direct_ok and not inline_ok:
-                      if not token:
-                          print("Inline fallback requires BUTTON_TEST_BOT_TOKEN and /setinline")
-                      raise RuntimeError("Buttons not confirmed")
+                  @bot.on(events.InlineQuery)
+                  async def answer(event):
+                      if event.sender_id != me.id or event.text != marker:
+                          return
+                      result = await event.builder.photo(
+                          make_photo(), text=marker + '\n<b>Проверка фото, текста и двух кнопок.</b> <a href="https://myberlin.online/kinder">Подробнее</a>',
+                          parse_mode="html", buttons=buttons
+                      )
+                      await event.answer([result], cache_time=0, private=True)
+
+                  results = await user(functions.messages.GetInlineBotResultsRequest(
+                      bot=await user.get_input_entity(bot_name), peer=channel,
+                      query=marker, offset=""
+                  ))
+                  if not results.results:
+                      raise RuntimeError("No inline result; check BotFather /setinline")
+                  selected_result = results.results[0]
+                  inline_message = getattr(selected_result, "send_message", None)
+                  print("INLINE RESULT message:", type(inline_message).__name__)
+                  if not all(check_markup(getattr(inline_message, "reply_markup", None), l, u, "INLINE RESULT") for l, u in [(label, url), (label2, url2)]):
+                      raise RuntimeError("Inline result lacks expected markup before scheduling")
+                  await user(functions.messages.SendInlineBotResultRequest(
+                      peer=channel, query_id=results.query_id,
+                      id=selected_result.id,
+                      random_id=int.from_bytes(os.urandom(8), "little", signed=True),
+                      schedule_date=when
+                  ))
+                  msg, inline_ok = await verify(caption, "SCHEDULED INLINE")
+                  if msg is not None:
+                      photo_ok = getattr(msg, "photo", None) is not None
+                      entities = getattr(msg, "entities", None) or []
+                      bold_ok = any(type(e).__name__ == "MessageEntityBold" for e in entities)
+                      link_ok = any(same_url(url, getattr(e, "url", None)) for e in entities)
+                      print("PHOTO:", photo_ok, "BOLD:", bold_ok, "LINK:", link_ok, "Scheduled message ID:", msg.id, "Date UTC:", msg.date)
+                      inline_ok = inline_ok and photo_ok and bold_ok and link_ok
+                  print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
+                  if not inline_ok:
+                      raise RuntimeError("Photo, text formatting and button not confirmed")
               finally:
-                  if channel is not None and user.is_connected():
-                      ids = [m.id for m in await queue()
-                             if m.date == when and m.message in (marker, marker + " INLINE")]
-                      if ids:
-                          await user(functions.messages.DeleteScheduledMessagesRequest(
-                              peer=channel, id=ids
-                          ))
-                          if any(m.id in ids for m in await queue()):
-                              raise RuntimeError("Test cleanup not confirmed")
-                          print("Cleaned only own test messages:", len(ids))
+                  # User explicitly requested retaining the one test post.
                   if bot is not None:
                       await bot.disconnect()
                   await user.disconnect()
