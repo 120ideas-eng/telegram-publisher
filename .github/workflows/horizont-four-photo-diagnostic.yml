@@ -1,0 +1,109 @@
+name: HORIZONT four failed candidates – private diagnostic only
+on:
+  push:
+    branches: [horizont-four-photo-diagnostic-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt Pillow
+      - name: Check existing queue and compare inline media source variants without scheduling
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+        run: |
+          python3 - <<'PY'
+          import asyncio,os,json,io,hashlib,uuid
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,types,functions,Button,events
+          from telethon.sessions import StringSession
+          from PIL import Image,ImageChops,ImageStat
+          from publisher_safety import parse_schedule
+          from inline_buttons import bot_settings,url_sig
+          from photo_drive import find_photo_by_url
+          EXPECTED={'1':('285','Есть повод встретиться!','2411'),'6':('290','Добавим красок в будни!','3192'),'7':('291','Время для себя и новых знакомств','3240'),'2':('286','Не только дома и на работе','2674')}
+          def sig(es):return sorted(bytes(e) for e in es or [])
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def two(m,pairs):
+              rs=getattr(getattr(m,'reply_markup',None),'rows',None) or []
+              return len(rs)==2 and all(len(r.buttons)==1 and r.buttons[0].text==label and url_sig(getattr(r.buttons[0],'url',None) or getattr(getattr(r.buttons[0],'type',None),'url',None))==url_sig(url) for r,(label,url) in zip(rs,pairs))
+          def compare(a,b):
+              x=Image.open(io.BytesIO(a)).convert('RGB');y=Image.open(io.BytesIO(b)).convert('RGB')
+              return x.size,y.size,digest(a)==digest(b),ImageStat.Stat(ImageChops.difference(x,y)).mean if x.size==y.size else None
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets.readonly','https://www.googleapis.com/auth/drive.readonly'])
+              sh=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
+              rows=[r for r in sh.get_all_records(numericise_ignore=['all']) if r['Статус']=='Запланировано']
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              pending=None
+              try:
+                  await user.connect();assert await user.is_user_authorized()
+                  dest=await user.get_entity('HorizontHilfe');assert dest.username.lower()=='horizonthilfe'
+                  chan=await user.get_input_entity(dest)
+                  q=(await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  assert len(rows)==len(q)==9
+                  assert {m.id for m in q}=={int(r['Telegram ID']) for r in rows}
+                  for r in rows:
+                      d=parse_schedule(r['Дата'],r['Время'],ZoneInfo('Europe/Berlin'));m=next(x for x in q if x.id==int(r['Telegram ID']))
+                      assert m.message==r['Текст'] and m.date==d and m.photo
+                      pairs=[(r['Текст кнопки'],r['Ссылка кнопки']),(r['Текст кнопки 2'],r['Ссылка кнопки 2'])]
+                      if str(r['ID']) in EXPECTED:
+                          assert not m.reply_markup and not any(v for p in pairs for v in p)
+                      else:assert two(m,pairs)
+                      print('QUEUE',r['ID'],m.id,'buttons',bool(m.reply_markup),'preserved')
+                  token,name=bot_settings();await bot.start(bot_token=token);me=await user.get_me()
+                  assert (await bot.get_me()).username.lower()==name
+                  bot_entity=await user.get_input_entity(name)
+                  @bot.on(events.InlineQuery)
+                  async def answer(event):
+                      p=pending
+                      if not p or event.sender_id!=me.id or event.text!=p['nonce']:return
+                      try:
+                          result=await event.builder.photo(p['media'],id=p['nonce'],text=p['message'],parse_mode=None,buttons=[[Button.url(a,b)] for a,b in p['pairs']])
+                          result.send_message.entities=list(p['entities'])
+                          await event.answer([result],cache_time=0,private=True)
+                      except Exception as exc:
+                          print('BOT_VARIANT_ERROR',p['kind'],type(exc).__name__)
+                          await event.answer([],cache_time=0,private=True)
+                  for r in rows:
+                      if str(r['ID']) not in EXPECTED:continue
+                      mid,label,link=EXPECTED[str(r['ID'])]
+                      old=next(m for m in q if m.id==int(mid))
+                      oldbytes=await user.download_media(old,bytes)
+                      assert oldbytes
+                      src=find_photo_by_url(r['Ссылка на картинку']);assert src and src.getvalue()
+                      print('SOURCE',r['ID'],mid,'old vs Drive',compare(oldbytes,src.getvalue()))
+                      pairs=[(label,'https://myberlin.online/calendar'),('Берлин глазами своих','https://t.me/myberlin_online/'+link)]
+                      raw=io.BytesIO(oldbytes);raw.name='original.jpg'
+                      for kind,media in [('existing-photo',old.photo),('original-jpeg',raw),('drive',src)]:
+                          if hasattr(media,'seek'):media.seek(0)
+                          nonce='diag-'+uuid.uuid4().hex;pending={'nonce':nonce,'media':media,'message':old.message,'entities':old.entities or [],'pairs':pairs,'kind':kind}
+                          try:
+                              res=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=bot_entity,peer=chan,query=nonce,offset='')),timeout=40)
+                              if not res.results:
+                                  print('VARIANT',r['ID'],kind,'no result');continue
+                              s=res.results[0];payload=s.send_message
+                              b=await user.download_media(s.photo,bytes)
+                              print('VARIANT',r['ID'],kind,'same_photo_id',s.photo.id==old.photo.id,'media',compare(oldbytes,b) if b else None,'text',payload.message==old.message,'entities',sig(payload.entities)==sig(old.entities),'buttons',two(payload,pairs))
+                          except Exception as e: print('VARIANT_ERROR',r['ID'],kind,type(e).__name__)
+                          finally:pending=None
+                          await asyncio.sleep(.8)
+                  print('DIAGNOSTIC COMPLETE NO CHANNEL WRITES')
+              finally: await bot.disconnect();await user.disconnect()
+          asyncio.run(main())
+          PY
