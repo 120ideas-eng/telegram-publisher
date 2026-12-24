@@ -35,6 +35,7 @@ jobs:
           python3 tests/test_explicit_actions.py
           python3 tests/test_recovery.py
           python3 tests/test_rate_limit.py
+          python3 tests/test_inline_buttons.py
       - name: Check real posts without changing data
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -47,6 +48,8 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
           PYTHONUNBUFFERED: "1"
         run: |
           failed=0
@@ -79,7 +82,7 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
-          BUTTON_TEST_BOT_TOKEN: ${{ secrets.BUTTON_TEST_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
         run: |
           python3 - <<'PY'
           import asyncio
@@ -164,11 +167,13 @@ jobs:
                   direct_ok = bool(direct_ok and msg and msg.id == original.id)
                   print("DIRECT EDIT:", "PASS" if direct_ok else "NOT SUPPORTED")
 
-                  token = os.environ.get("BUTTON_TEST_BOT_TOKEN", "").strip()
+                  token = os.environ.get("PUBLISHER_INLINE_BOT_TOKEN", "").strip()
                   if not direct_ok and token:
                       bot = TelegramClient(StringSession(), api_id, api_hash)
                       await bot.start(bot_token=token)
                       bot_name = (await bot.get_me()).username
+                      if (bot_name or "").lower() != "myberlin_media_bot":
+                          raise RuntimeError("Unexpected inline bot identity")
 
                       @bot.on(events.InlineQuery)
                       async def answer(event):
@@ -202,7 +207,7 @@ jobs:
                       print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
                   if not direct_ok and not inline_ok:
                       if not token:
-                          print("Inline fallback requires BUTTON_TEST_BOT_TOKEN and /setinline")
+                          print("Inline fallback requires PUBLISHER_INLINE_BOT_TOKEN and /setinline")
                       raise RuntimeError("Buttons not confirmed")
               finally:
                   if channel is not None and user.is_connected():
