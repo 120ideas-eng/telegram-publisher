@@ -56,15 +56,18 @@ jobs:
                   print('QUEUE',len(rows),len(q),'extra',sorted({m.id for m in q}-ids))
                   personal=await c.get_entity('myBerlin_online')
                   assert isinstance(personal,types.Channel) and personal.username.lower()=='myberlin_online'
-                  for term in ['Шпандау','Spandau','Павлиний','Pfaueninsel','музей','Музеи','Charité','Шарлоттенбург','Кёрнерпарк','Körnerpark','Панков','Schönhausen','Мендельсон','Mendelssohn','Новый год','дворец','Хакские','Отто Вайдт','Митте','Берлин']:
+                  for term in ['цитадель','Zitadelle','анатом','история медицины','Museum der Dinge','дизайн','Нефертити','Елизавета Кристина','Schloss','Нойкёльн','Neukölln','Жандарменмаркт','Gendarmenmarkt','музыка','Гумбольдт','Сильвестр','фейерверк','Фридрих Великий','Museum','парк']:
                       found=0
-                      async for m in c.iter_messages(personal,search=term,limit=8):
+                      async for m in c.iter_messages(personal,search=term,limit=6):
                           if not isinstance(m,types.Message) or not m.post or not m.message:continue
-                          title=m.message.splitlines()[0][:130]
+                          title=' '.join(m.message.splitlines())[:240]
                           print('PUBLIC',term,m.id,m.date.astimezone(ZoneInfo('Europe/Berlin')).isoformat(),title)
                           found+=1
                       print('SEARCH',term,found)
                       await asyncio.sleep(.2)
+                  for m in await c.get_messages(personal,ids=[1185,1186,1190,1634,1388,1504,1462,2225,2403,2203,2029,1937,2703,349,283,277,194,3266,1823,1725,2804]):
+                      if isinstance(m,types.Message) and m.post and m.message:
+                          print('CANDIDATE',m.id,' '.join(m.message.splitlines())[:550])
                   print('READ_ONLY_COMPLETE')
               finally: await c.disconnect()
           asyncio.run(main())
