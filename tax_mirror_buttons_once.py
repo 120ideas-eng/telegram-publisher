@@ -76,6 +76,8 @@ async def main():
         hist=await user.get_messages(saldo,ids=list(range(400,422)))
         missing=[i for i,m in zip(range(400,422),hist) if not isinstance(m,types.Message) or not m.post]
         print('SALDO PROVEN MISSING',missing)
+        assert missing==[401,403,404,406,407,414], 'accounting public history changed; review'
+        assert len(await queue())==39 and any(m.id==429 and not m.photo for m in await queue()), 'unexpected tax queue; review'
         future=[i for i in range(400,460) if i not in missing][:len(EXPECTED)]
         for rec,mid in zip(EXPECTED,future):
             rec['pairs']=[rec['first'],['Полистать канал о бухгалтерии','https://t.me/saldo_de/'+str(mid)]]
