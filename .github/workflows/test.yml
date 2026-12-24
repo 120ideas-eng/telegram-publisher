@@ -1,4 +1,4 @@
-name: Telegram Publisher – branded inline photo test
+name: Telegram Publisher – long button label test
 on:
   push:
     branches: [button-test-20261224-v3]
@@ -45,7 +45,7 @@ jobs:
                   channel=await user.get_input_entity(target)
                   async def queue():
                       return (await user(functions.messages.GetScheduledHistoryRequest(peer=channel,hash=0))).messages
-                  marker='myBERLIN MEDIA TEST '+os.environ['GITHUB_RUN_ID']
+                  marker='myBERLIN BUTTON LABEL TEST '+os.environ['GITHUB_RUN_ID']
                   if any(marker in (m.message or '') for m in await queue()):
                       raise RuntimeError('Already scheduled; no duplicate sent')
                   head='Проверка фото, текста и двух кнопок.'
@@ -53,13 +53,13 @@ jobs:
                   prefix=marker+'\n'
                   content=prefix+head+'\n'+tail
                   entities=[types.MessageEntityBold(utf16(prefix),utf16(head)),types.MessageEntityTextUrl(utf16(prefix+head+'\n'),utf16(tail),'https://myberlin.online/berlin-life')]
-                  pairs=(('На сайт','https://myberlin.online/berlin-life'),('Telegram-канал','https://t.me/myBerlin_online'))
+                  pairs=(('Почитать что-то на сайте','https://myberlin.online/berlin-life'),('Полистать канал','https://t.me/myBerlin_online'))
                   with urllib.request.urlopen('https://static.tildacdn.com/tila3665-3861-4232-b936-363932303662/0001-edd449003260411.png',timeout=25) as f:
                       data=f.read(8000001)
                   if not data.startswith(b'\x89PNG\r\n\x1a\n') or len(data)>8000000:
                       raise RuntimeError('Approved image unavailable')
                   photo=io.BytesIO(data); photo.name='berlin-brandenburger-tor.png'
-                  when=(datetime.now(timezone.utc)+timedelta(minutes=30)).replace(microsecond=0)
+                  when=(datetime.now(timezone.utc)+timedelta(minutes=5)).replace(microsecond=0)
                   msg=await send_inline_photo(user,channel,content,photo,when,entities,pairs,lambda:True,sig)
                   matches=[m for m in await queue() if m.id==msg.id and m.message==content and m.date==when]
                   if len(matches)!=1: raise RuntimeError('Scheduled record not independently verified; do not retry blindly')
