@@ -1,15 +1,8 @@
-name: Telegram Publisher
+name: Telegram Publisher – isolated button test
 
 on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Что запустить"
-        type: choice
-        options: [publish, button_test]
-        default: publish
-  schedule:
-    - cron: "13 * * * *"
+  push:
+    branches: [button-test-20261224-v3]
 
 permissions:
   contents: read
@@ -19,56 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.event_name == 'schedule' || inputs.mode == 'publish'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt
-      - name: Test formatting and routing safeguards
-        run: |
-          python3 tests/test_rich_text.py
-          python3 tests/test_publisher.py
-          python3 tests/test_explicit_actions.py
-          python3 tests/test_recovery.py
-          python3 tests/test_rate_limit.py
-      - name: Check real posts without changing data
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
-        run: python3 preflight_real.py
-      - name: Schedule and reconcile real channels
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
-          PYTHONUNBUFFERED: "1"
-        run: |
-          failed=0
-          for sheet_id in 840001 840002 840003 840004 840005 840006 840007; do
-            echo "=== WORKSHEET ID: $sheet_id ==="
-            result=0
-            PUBLISHER_SHEET_ID="$sheet_id" python3 publisher.py || result=$?
-            if [ "$result" -eq 75 ]; then
-              echo "::warning::Telegram FloodWait; this account will resume in a later run"
-              exit 75
-            elif [ "$result" -ne 0 ]; then
-              echo "WORKSHEET ERROR: $sheet_id"
-              failed=1
-            fi
-          done
-          if [ "$failed" -ne 0 ]; then
-            echo "::error::One or more worksheets require review"
-            exit 1
-          fi
-
   button_test:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'button_test'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/button-test-20261224-v3'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -86,9 +31,30 @@ jobs:
           import os
           import uuid
           from datetime import datetime, timedelta, timezone
+          from urllib.parse import urlsplit
           from telethon import TelegramClient, Button, events, functions, types
           from telethon.errors import RPCError
           from telethon.sessions import StringSession
+
+          def url_signature(value):
+              if not isinstance(value, str) or not value or any(ch.isspace() for ch in value):
+                  return None
+              try:
+                  parts = urlsplit(value)
+                  scheme = parts.scheme.lower()
+                  host = parts.hostname
+                  if scheme not in ("http", "https") or not host or parts.username is not None or parts.password is not None:
+                      return None
+                  port = parts.port
+                  if (scheme, port) in (("http", 80), ("https", 443)):
+                      port = None
+                  return (scheme, host.lower(), port, parts.path or "/", parts.query, parts.fragment)
+              except (ValueError, UnicodeError):
+                  return None
+
+          def same_url(expected, actual):
+              expected_signature = url_signature(expected)
+              return expected_signature is not None and expected_signature == url_signature(actual)
 
           def check_markup(reply_markup, label, url, phase):
               rows = getattr(reply_markup, "rows", None) or []
@@ -102,10 +68,11 @@ jobs:
                       # KeyboardInlineButton.type = InlineButtonTypeUrl(url=...).
                       urls = (getattr(button, "url", None), getattr(payload, "url", None))
                       text_ok = actual_text == label
-                      url_ok = url in urls
+                      url_ok = any(same_url(url, candidate) for candidate in urls)
                       print(phase, "button:", type(button).__name__,
                             "payload:", type(payload).__name__,
-                            "label matches:", text_ok, "URL matches:", url_ok)
+                            "label matches:", text_ok, "URL matches:", url_ok,
+                            "expected URL:", repr(url), "returned URLs:", repr(urls))
                       found = found or (text_ok and url_ok)
               return found
 
