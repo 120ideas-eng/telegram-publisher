@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Remove seven explicitly authorized old scheduled test records
+      - name: Remove seven old scheduled records after owner published current test
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -41,16 +41,17 @@ jobs:
                   before=(await client(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
                   ids={m.id for m in before}
                   print("Before IDs:",sorted(ids))
-                  if ids!=old|{61}: raise RuntimeError("Unexpected scheduled IDs; no deletion")
-                  current=next(m for m in before if m.id==61)
-                  if not (current.message or "").startswith("HORIZONT PHOTO TWO BUTTONS TEST "): raise RuntimeError("Current message mismatch")
-                  if not current.photo or not current.reply_markup: raise RuntimeError("Current message missing photo/buttons")
+                  if ids!=old: raise RuntimeError("Unexpected scheduled IDs; no deletion")
+                  public=[m async for m in client.iter_messages(peer,limit=20) if (m.message or "").startswith("HORIZONT PHOTO TWO BUTTONS TEST 51628667397")]
+                  if len(public)!=1 or not public[0].photo or not public[0].reply_markup: raise RuntimeError("Published current test mismatch")
+                  print("Current published test verified:",public[0].id)
                   await client(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=sorted(old)))
                   after=(await client(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
                   print("After IDs:",sorted(m.id for m in after))
-                  if {m.id for m in after}!={61}: raise RuntimeError("Unexpected result")
-                  assert after[0].photo and after[0].reply_markup
-                  print("Verified: seven old scheduled removed; 61 retained",after[0].date)
+                  if after: raise RuntimeError("Unexpected result")
+                  latest=await client.get_messages(peer,ids=public[0].id)
+                  assert latest and latest.photo and latest.reply_markup
+                  print("Verified: seven old scheduled removed; published test preserved")
               finally: await client.disconnect()
           asyncio.run(main())
           PY
