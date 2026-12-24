@@ -1,4 +1,4 @@
-name: Telegram Publisher – isolated authorized old test cleanup
+name: Telegram Publisher – isolated test channel audit
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Remove only 12 verified old published test records
+      - name: Remove seven explicitly authorized old scheduled test records
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -29,7 +29,6 @@ jobs:
           import asyncio, os
           from telethon import TelegramClient, functions, types
           from telethon.sessions import StringSession
-          OLD = {"4473":"Тест автоматической публикации","4474":"Тест: пингвины открыли курсы по управлению холодильником.","4478":"Тест: берлинский голубь подал документы на прописку и ждёт термин с 2019 года.","4480":"Тест: в Берлине нашли очередь без очереди. Очередь уже занята.","4481":"Тест: кофемашина попросила выходной и чашечку кофе.","4482":"Тест: носок нашёл свою пару. Стиральная машина отрицает причастность.","4483":"Тест: улитка вышла пораньше, чтобы успеть на приём в ведомство.","4484":"Тест: холодильник светит каждый раз, когда слышит про ночной перекус.","4485":"Тест: воробей открыл стартап по доставке крошек. Инвесторы слетелись.","4486":"Тест: будильник извинился за утро, но пообещал повторить завтра.","4487":"Тест: берлинский дождь ненадолго перестал идти, чтобы проверить прогноз погоды.","4494":"Тест картинки 24 – берлинский кот 🐈"}
           async def main():
               client=TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]),int(os.environ["TELEGRAM_API_ID"]),os.environ["TELEGRAM_API_HASH"])
               await client.connect()
@@ -38,28 +37,20 @@ jobs:
                   target=await client.get_entity("germany_ukraina")
                   if not isinstance(target,types.Channel) or (target.username or "").lower()!="germany_ukraina": raise RuntimeError("Channel mismatch")
                   peer=await client.get_input_entity(target)
+                  old={47,51,46,39,53,45,50}
                   before=(await client(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
-                  new=next((m for m in before if m.id==61 and (m.message or "").strip().startswith("HORIZONT PHOTO TWO BUTTONS TEST ")),None)
-                  if not new or not new.photo or not new.reply_markup: raise RuntimeError("Current scheduled test not verified; no deletion")
-                  print("Confirmed channel:",target.title,"preserving scheduled message 61; scheduled count:",len(before))
-                  expected={int(i):t for i,t in OLD.items()}
-                  found=await client.get_messages(peer,ids=list(expected))
-                  valid=[]
-                  for m in found:
-                      if m is None or isinstance(m,types.MessageEmpty): continue
-                      if m.id not in expected or not (m.message or "").strip().startswith(expected[m.id]):
-                          raise RuntimeError("Unexpected content, aborting before deletion")
-                      valid.append(m.id)
-                  if set(valid)!=set(expected): raise RuntimeError("Old test list changed; no deletion")
-                  print("Authorized old published IDs:",sorted(valid))
-                  await client.delete_messages(peer,valid)
-                  check=await client.get_messages(peer,ids=valid)
-                  remaining=[m.id for m in check if m is not None and not isinstance(m,types.MessageEmpty)]
+                  ids={m.id for m in before}
+                  print("Before IDs:",sorted(ids))
+                  if ids!=old|{61}: raise RuntimeError("Unexpected scheduled IDs; no deletion")
+                  current=next(m for m in before if m.id==61)
+                  if not (current.message or "").startswith("HORIZONT PHOTO TWO BUTTONS TEST "): raise RuntimeError("Current message mismatch")
+                  if not current.photo or not current.reply_markup: raise RuntimeError("Current message missing photo/buttons")
+                  await client(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=sorted(old)))
                   after=(await client(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
-                  print("Remaining authorized old test IDs:",remaining)
-                  print("Scheduled IDs unchanged:",{m.id for m in before}=={m.id for m in after})
-                  print("Current test id 61 remains:",any(m.id==61 and m.photo and m.reply_markup for m in after))
-                  if remaining or {m.id for m in before}!={m.id for m in after} or not any(m.id==61 and m.photo and m.reply_markup for m in after): raise RuntimeError("Verification mismatch")
+                  print("After IDs:",sorted(m.id for m in after))
+                  if {m.id for m in after}!={61}: raise RuntimeError("Unexpected result")
+                  assert after[0].photo and after[0].reply_markup
+                  print("Verified: seven old scheduled removed; 61 retained",after[0].date)
               finally: await client.disconnect()
           asyncio.run(main())
           PY
