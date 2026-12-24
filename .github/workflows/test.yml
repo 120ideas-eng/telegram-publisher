@@ -2,8 +2,14 @@ name: Telegram Publisher
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Что запустить"
+        type: choice
+        options: [publish, button_test]
+        default: publish
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "13 * * * *"
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'schedule' || inputs.mode == 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,3 +66,135 @@ jobs:
             echo "::error::One or more worksheets require review"
             exit 1
           fi
+
+  button_test:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'button_test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Test buttons only in test channel
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          BUTTON_TEST_BOT_TOKEN: ${{ secrets.BUTTON_TEST_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import asyncio
+          import os
+          import uuid
+          from datetime import datetime, timedelta, timezone
+          from telethon import TelegramClient, Button, events, functions, types
+          from telethon.errors import RPCError
+          from telethon.sessions import StringSession
+
+          async def main():
+              api_id = int(os.environ["TELEGRAM_API_ID"])
+              api_hash = os.environ["TELEGRAM_API_HASH"]
+              user = TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]), api_id, api_hash)
+              bot = None
+              channel = None
+              marker = "HORIZONT BUTTON TEST " + uuid.uuid4().hex
+              when = (datetime.now(timezone.utc) + timedelta(days=2)).replace(microsecond=0)
+              label = "Подробнее"
+              url = "https://myberlin.online"
+              markup = types.ReplyInlineMarkup([
+                  types.KeyboardButtonRow([types.KeyboardButtonUrl(label, url)])
+              ])
+
+              async def queue():
+                  return (await user(functions.messages.GetScheduledHistoryRequest(
+                      peer=channel, hash=0
+                  ))).messages
+
+              async def verify(text):
+                  matches = [m for m in await queue()
+                             if m.message == text and m.date == when]
+                  if len(matches) != 1:
+                      print("Scheduled message not uniquely confirmed")
+                      return None, False
+                  msg = matches[0]
+                  rows = getattr(msg.reply_markup, "rows", [])
+                  ok = any(b.text == label and getattr(b, "url", None) == url
+                           for row in rows for b in row.buttons)
+                  return msg, ok
+
+              direct_ok = False
+              inline_ok = False
+              try:
+                  await user.connect()
+                  if not await user.is_user_authorized():
+                      raise RuntimeError("Telegram session not authorized")
+                  target = await user.get_entity("germany_ukraina")
+                  if not isinstance(target, types.Channel) or (target.username or "").lower() != "germany_ukraina":
+                      raise RuntimeError("Test channel mismatch")
+                  channel = await user.get_input_entity(target)
+                  me = await user.get_me()
+                  original = await user.send_message(channel, marker, schedule=when)
+                  msg, _ = await verify(marker)
+                  if not msg or msg.id != original.id:
+                      raise RuntimeError("Test scheduled message not confirmed")
+                  try:
+                      await user(functions.messages.EditMessageRequest(
+                          peer=channel, id=original.id, message=marker,
+                          schedule_date=when, reply_markup=markup
+                      ))
+                  except RPCError as exc:
+                      print("Direct edit rejected:", type(exc).__name__)
+                  msg, direct_ok = await verify(marker)
+                  direct_ok = bool(direct_ok and msg and msg.id == original.id)
+                  print("DIRECT EDIT:", "PASS" if direct_ok else "NOT SUPPORTED")
+
+                  token = os.environ.get("BUTTON_TEST_BOT_TOKEN", "").strip()
+                  if not direct_ok and token:
+                      bot = TelegramClient(StringSession(), api_id, api_hash)
+                      await bot.start(bot_token=token)
+                      bot_name = (await bot.get_me()).username
+
+                      @bot.on(events.InlineQuery)
+                      async def answer(event):
+                          if event.sender_id != me.id or event.text != marker:
+                              return
+                          result = await event.builder.article(
+                              "HORIZONT test", text=marker + " INLINE",
+                              buttons=[Button.url(label, url)]
+                          )
+                          await event.answer([result], cache_time=0, private=True)
+
+                      results = await user(functions.messages.GetInlineBotResultsRequest(
+                          bot=await user.get_input_entity(bot_name), peer=channel,
+                          query=marker, offset=""
+                      ))
+                      if not results.results:
+                          raise RuntimeError("No inline result; check BotFather /setinline")
+                      await user(functions.messages.SendInlineBotResultRequest(
+                          peer=channel, query_id=results.query_id,
+                          id=results.results[0].id,
+                          random_id=int.from_bytes(os.urandom(8), "little", signed=True),
+                          schedule_date=when
+                      ))
+                      msg, inline_ok = await verify(marker + " INLINE")
+                      print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
+                  if not direct_ok and not inline_ok:
+                      if not token:
+                          print("Inline fallback requires BUTTON_TEST_BOT_TOKEN and /setinline")
+                      raise RuntimeError("Buttons not confirmed")
+              finally:
+                  if channel is not None and user.is_connected():
+                      ids = [m.id for m in await queue()
+                             if m.date == when and m.message in (marker, marker + " INLINE")]
+                      if ids:
+                          await user(functions.messages.DeleteScheduledMessagesRequest(
+                              peer=channel, id=ids
+                          ))
+                          if any(m.id in ids for m in await queue()):
+                              raise RuntimeError("Test cleanup not confirmed")
+                          print("Cleaned only own test messages:", len(ids))
+                  if bot is not None:
+                      await bot.disconnect()
+                  await user.disconnect()
+
+          asyncio.run(main())
+          PY
