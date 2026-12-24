@@ -1,0 +1,190 @@
+name: HORIZONT Sofia post 12 – approved one-record replacement
+on:
+  push:
+    branches: [horizont-12-sofia-approved-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/horizont-12-sofia-approved-20261224' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt Pillow==11.3.0
+      - name: Replace only user-approved scheduled Sofia post 296 after verification
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+        run: |
+          python3 - <<'PY'
+          import asyncio, hashlib, io, os, json
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo, markup_matches
+          from photo_drive import find_photo_by_url
+          
+          ROW=["12","08.01.2027","05:30:00","🌸 Приглашаем познакомиться с китайской метафизикой!\n\nВступительная лекция школы восточных учений Enoya\n\nВместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.\n\nВ программе:\n• Фен-шуй и организация пространства\n• Ба-цзы и анализ жизненных потенциалов\n• Китайские прогнозы и коррекция\n• Основные школы и направления восточных учений\n\nЭто возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.\n\nТакже обсудим расписание будущих занятий и сформируем учебную группу.\n\n📅 10.01.2027, воскресенье\n⏰ 16:00–18:00\n📍 Raum für Beteiligung, Dominicusstraße 11, 10823 Berlin (Schöneberg)\n💶 Участие бесплатное в рамках проекта HORIZONT\n\n📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте\n\nБудем рады встрече! 🌸\n\n🌍 Integrationsplattform HORIZONT e.V.\nЛюди • Возможности • Идеи\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","HorizontHilfe","Запланировано","296","","https://drive.google.com/file/d/1N8WJEvjSG70VrE_jsw56DQavBexa1J-R/view","","","","",""]
+          BUTTONS=(('Календарь встреч HORIZONT’а','https://myberlin.online/calendar'),('Полистать канал о Берлине','https://t.me/myBerlin_online'))
+          DATE=datetime(2027,1,8,5,30,tzinfo=ZoneInfo('Europe/Berlin'))
+          OLD_ID=296
+          NEW_PHOTO_SHA='9e35da88d4420010de75ecf5fb366579a45478b64aafa6239533be3caf565d11'
+          from PIL import Image, ImageChops, ImageStat
+          def safe_time(): return (DATE-datetime.now(DATE.tzinfo)).total_seconds()>7200
+          def sig(es): return sorted(bytes(e) for e in es or [])
+          def verify_row(sheet, expected):
+              cur=sheet.row_values(6)
+              cur=(cur+['']*14)[:14]
+              return cur==expected
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def positive_delete_ack(res,id):
+              u=list(getattr(res,'updates',[]) or [])
+              if getattr(res,'update',None) is not None: u.append(res.update)
+              a=[x for x in u if isinstance(x,types.UpdateDeleteScheduledMessages) and id in x.messages]
+              return len(a)==1 and not getattr(a[0],'sent_messages',None)
+          async def main():
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  assert safe_time(), 'date too close'
+                  await user.connect()
+                  user.flood_sleep_threshold=0
+                  assert await user.is_user_authorized(), 'user session unauthorized'
+                  dest=await user.get_entity('HorizontHilfe')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='horizonthilfe', 'wrong channel'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)), 'no rights'
+                  bot=await user.get_entity('myBERLIN_media_bot')
+                  assert isinstance(bot,types.User) and bot.bot and (bot.username or '').lower()=='myberlin_media_bot', 'wrong bot'
+                  credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sheet=gspread.authorize(credentials).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
+                  assert sheet.title=='2. HORIZONT' and verify_row(sheet,ROW),'sheet row changed, stop'
+                  assert sheet.row_values(1)[10:14]==['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2'], 'header mismatch'
+                  async def queue():
+                      res=await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert hasattr(res,'messages'),'queue unavailable'
+                      return res.messages
+                  old_photo_id=None
+                  old_entity_sig=None
+                  async def oldmatches(q):
+                      a=[m for m in q if m.id==OLD_ID]
+                      return len(a)==1 and a[0].date==DATE and a[0].message==ROW[3] and bool(a[0].photo) and (old_photo_id is None or getattr(a[0].photo,'id',None)==old_photo_id) and (old_entity_sig is None or sig(a[0].entities)==old_entity_sig) and not a[0].reply_markup
+                  q=await queue()
+                  assert await oldmatches(q),'original missing or changed; no writes'
+                  assert len([m for m in q if m.message==ROW[3] and m.date==DATE])==1,'duplicate already exists'
+                  old=next(m for m in q if m.id==OLD_ID)
+                  entities=list(old.entities or [])
+                  old_photo_id=old.photo.id
+                  old_entity_sig=sig(entities)
+                  assert len(ROW[3].encode('utf-16-le'))//2==1024, 'unexpected caption length'
+                  print('VERIFIED original scheduled: 296', DATE.isoformat(), 'entities',len(entities),'photo ID',old_photo_id)
+                  old_bytes=await user.download_media(old,bytes)
+                  assert old_bytes, 'existing photo unavailable'
+                  # Use the exact newly approved PNG from Drive, with independently verified checksum.
+                  photo=find_photo_by_url(ROW[8])
+                  assert photo and len(photo.getvalue())==586466 and digest(photo.getvalue())==NEW_PHOTO_SHA, 'approved source bytes differ'
+                  source_image=Image.open(io.BytesIO(photo.getvalue())).convert('RGB')
+                  assert source_image.size==(600,600), 'approved source dimensions differ'
+                  print('Approved new exact PNG checksum and 600x600 verified')
+                  assert safe_time() and verify_row(sheet,ROW),'row changed before send'
+                  q=await queue()
+                  assert await oldmatches(q) and len([m for m in q if m.message==ROW[3] and m.date==DATE])==1,'queue changed'
+                  new_id=None
+                  new_photo_id=None
+                  def validate(): return safe_time() and verify_row(sheet,ROW)
+                  async def newverify(m):
+                      if m.id==OLD_ID or m.message!=ROW[3] or m.date!=DATE or not m.photo or m.photo.id!=new_photo_id or m.via_bot_id!=bot.id or sig(m.entities)!=sig(entities) or not markup_matches(m,BUTTONS):
+                          return False
+                      b=await user.download_media(m,bytes)
+                      if not isinstance(b,bytes): return False
+                      image=Image.open(io.BytesIO(b)).convert('RGB')
+                      if image.size!=source_image.size: return False
+                      diff=ImageChops.difference(image,source_image)
+                      error=ImageStat.Stat(diff).mean
+                      print('Telegram photo verified 600x600, mean absolute pixel differences',error)
+                      return max(error)<12 and digest(b)!=digest(old_bytes)
+                  async def rollback_new(q):
+                      nonlocal new_id
+                      # Only own newly scheduled ID (acknowledged or uniquely matching our bot markup,
+                      # exact target date and exact caption); never delete any published message.
+                      if not safe_time() or not await oldmatches(q):
+                          print('REVIEW: rollback unsafe; old original not confirmed or deadline near')
+                          return False
+                      matches=[m for m in q if m.id!=OLD_ID and m.date==DATE and m.message==ROW[3] and m.via_bot_id==bot.id and markup_matches(m,BUTTONS)]
+                      if new_id is not None: matches=[m for m in matches if m.id==new_id]
+                      if not matches:
+                          print('No confirmed new scheduled candidate; no deletion')
+                          return len([m for m in q if m.message==ROW[3] and m.date==DATE])==1
+                      if len(matches)!=1:
+                          print('REVIEW: ambiguous new copies; no deletion')
+                          return False
+                      n=matches[0].id
+                      r=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[n]))
+                      q2=await queue()
+                      ok=positive_delete_ack(r,n) and not any(m.id==n for m in q2) and await oldmatches(q2)
+                      print('Rollback only newly created unsent ID',n,'confirmed' if ok else 'NOT confirmed')
+                      return ok
+                  try:
+                      sent=await send_inline_photo(user,chan,ROW[3],photo,DATE,entities,BUTTONS,validate,sig)
+                      new_id=sent.id
+                      new_photo_id=sent.photo.id
+                      print('New unsent scheduled ID:',new_id)
+                      q=await queue()
+                      new=[m for m in q if m.id==new_id]
+                      assert len(new)==1,'new ID absent'
+                      assert await newverify(new[0]), 'new photo, text, time, formatting or buttons do not exactly match'
+                      assert await oldmatches(q),'original changed before deletion'
+                      assert len([m for m in q if m.message==ROW[3] and m.date==DATE])==2,'unexpected duplicate count'
+                      assert verify_row(sheet,ROW) and safe_time(),'row changed or time unsafe'
+                  except Exception as e:
+                      print('Replacement not verified:',type(e).__name__,str(e) if isinstance(e,AssertionError) else '')
+                      try:
+                          q=await queue()
+                          await rollback_new(q)
+                      except Exception as ex:
+                          print('REVIEW: new-send/rollback outcome uncertain',type(ex).__name__)
+                      raise RuntimeError('No original deletion; inspect queue before retry') from None
+                  # Last read before deleting exact OLD_ID, after all verification succeeded.
+                  print('VERIFIED replacement:',new_id,'exact caption, entities, new approved source photo, time, bot and two buttons; original still exists.')
+                  q=await queue()
+                  new=[m for m in q if m.id==new_id]
+                  if not (verify_row(sheet,ROW) and safe_time() and await oldmatches(q) and len(new)==1 and await newverify(new[0])):
+                      await rollback_new(q)
+                      raise RuntimeError('Race detected, original untouched')
+                  try:
+                      res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[OLD_ID]))
+                  except Exception as ex:
+                      print('REVIEW: old-delete response uncertain; verify both IDs, no retry',type(ex).__name__,OLD_ID,new_id)
+                      raise RuntimeError('Old-delete outcome uncertain') from None
+                  q=await queue()
+                  if not positive_delete_ack(res,OLD_ID) or any(m.id==OLD_ID for m in q):
+                      print('REVIEW: old-delete acknowledgment or queue mismatch',OLD_ID,new_id)
+                      raise RuntimeError('Do not delete anything else')
+                  new=[m for m in q if m.id==new_id]
+                  assert len(new)==1 and await newverify(new[0]),'new missing after old removal'
+                  assert len([m for m in q if m.message==ROW[3] and m.date==DATE])==1,'duplicate persists'
+                  print('Telegram verified: old unsent removed, new unique scheduled',new_id)
+                  # Exact G and K:N update only. All other fields and formatting untouched.
+                  assert verify_row(sheet,ROW),'sheet row changed after Telegram verification; manual reconciliation'
+                  expected=list(ROW)
+                  expected[6]=str(new_id)
+                  expected[10:14]=[v for pair in BUTTONS for v in pair]
+                  sheet.batch_update([{'range':'G6','values':[[str(new_id)]]},{'range':'K6:N6','values':[expected[10:14]]}],value_input_option='RAW')
+                  assert verify_row(sheet,expected),'table read-back mismatch'
+                  print('PASS: @HorizontHilfe post 12; status Запланировано; old unsent ID 296 replaced with',new_id,'same text/time, approved new photo, two buttons, table confirmed.')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
