@@ -1,4 +1,5 @@
 from photo_drive import find_photo_by_url
+from inline_buttons import button_config, bot_settings, has_config, has_markup, markup_matches, send_inline_photo
 from rich_text import entity_specs, read_cell, canonical
 from explicit_actions import action_value, row_matches, process_action
 from publisher_safety import caption_length, caption_limit, exact_matches, published_matches, diagnostic, flood_seconds, parse_schedule
@@ -241,11 +242,13 @@ try:
         print(f'CONFIRMED: sheet {sheet_id}, ID {row.get("ID", "")}, status={status}')
         return True
 
-    def route_matches(channel, text, when, photo_required, desired, queue):
-        return exact_matches(queue, text, when, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+    def route_matches(channel, text, when, photo_required, desired, queue, pairs=()):
+        matches = exact_matches(queue, text, when, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs)]
 
-    def published_in_interval(channel, text, when, photo_required, desired):
-        return published_matches(telegram, channel, when, text, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+    def published_in_interval(channel, text, when, photo_required, desired, pairs=()):
+        matches = published_matches(telegram, channel, when, text, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
+        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs)]
 
     # Explicit actions are handled before regular reconciliation. A pending action
     # must never fall through to the ordinary sending/reconciliation path.
@@ -278,6 +281,7 @@ try:
                 fail_row(number, row, "Telegram ID совпадает у нескольких запланированных строк; автоматическая сверка запрещена")
                 continue
             target = parse_schedule(row["Дата"], row["Время"], tz)
+            pairs = button_config(row)
 
             if scheduled_queue is None:
                 scheduled_queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
@@ -291,7 +295,7 @@ try:
 
                 text = str(row["Текст"])
                 desired = entities_for(sheet, number, text) if sheet_id != 0 else None
-                matches = published_in_interval(channel, text, target, bool(str(row.get("Ссылка на картинку", "")).strip()), desired)
+                matches = published_in_interval(channel, text, target, bool(str(row.get("Ссылка на картинку", "")).strip()), desired, pairs)
                 if len(matches) != 1:
                     fail_row(number, row, f"Опубликовано не подтверждено: совпадений={len(matches)}; исходный Telegram ID сохранён")
                     continue
@@ -317,6 +321,13 @@ try:
             desired_entities = entities_for(sheet, number, text) if sheet_id != 0 else None
 
             photo_link = str(row.get("Ссылка на картинку", "")).strip()
+            if has_config(row) or has_markup(message):
+                if not ((message.message or "") == text and message.date == target
+                        and bool(message.photo) == bool(photo_link)
+                        and (sheet_id == 0 or formatting_matches(message, desired_entities))
+                        and markup_matches(message,pairs)):
+                    fail_row(number,row,"Кнопочный пост отличается от таблицы; автоматическое изменение запрещено")
+                continue
             if photo_link and caption_length(text) > max_caption:
                 fail_row(number, row, f"Подпись {caption_length(text)} символов превышает лимит {max_caption}; текст сохранён")
                 continue
@@ -440,6 +451,11 @@ try:
             if row["Telegram ID"]:
                 fail_row(number, row, "Статус не соответствует существующему Telegram ID; повторная отправка запрещена", status="Ошибка")
                 continue
+            try:
+                pairs = button_config(row)
+            except ValueError:
+                fail_row(number,row,"Некорректная пара кнопки: K:N",status="Ошибка")
+                continue
             content = str(row["Текст"])
             if not content.strip() or not row["ID"] or str(row.get("Канал", "")).strip().lstrip("@").lower() != expected_channel:
                 fail_row(number, row, "Не заполнены текст, ID или правильный канал", status="Ошибка")
@@ -457,7 +473,7 @@ try:
                 continue
             channel = telegram.get_entity(ROUTES[sheet_id])
             queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
-            matches = route_matches(channel, content, scheduled, photo_required, desired, queue)
+            matches = route_matches(channel, content, scheduled, photo_required, desired, queue, pairs)
             if len(matches) == 1:
                 if not interrupted:
                     fail_row(number, row, "Совпадающий пост уже в отложке; проверьте принадлежность этой строке", status="Ошибка")
@@ -474,7 +490,7 @@ try:
                 if not interrupted:
                     fail_row(number, row, "Время готовой публикации прошло; повторная отправка запрещена", status="Ошибка")
                     continue
-                pubs = published_in_interval(channel, content, scheduled, photo_required, desired)
+                pubs = published_in_interval(channel, content, scheduled, photo_required, desired, pairs)
                 if len(pubs) == 1:
                     # No scheduled ID is known, do not overwrite G with a different namespace.
                     if finish_row(number, row, "Опубликовано"):
@@ -497,6 +513,18 @@ try:
             if photo_required and caption_length(content) > max_caption:
                 fail_row(number, row, f"Подпись {caption_length(content)} символов превышает лимит аккаунта {max_caption}; текст сохранён без сокращений", status="Ошибка")
                 continue
+            if pairs:
+                if sheet_id == 0:
+                    fail_row(number,row,"Production inline bot запрещён в тестовой вкладке",status="Ошибка")
+                    continue
+                if not photo_required or caption_length(content)>min(1024,max_caption):
+                    fail_row(number,row,"Кнопочный пост требует фото и подпись до 1024 символов",status="Ошибка")
+                    continue
+                try:
+                    bot_settings()
+                except ValueError:
+                    fail_row(number,row,"Production inline bot не настроен; отправка запрещена",status="Ошибка")
+                    continue
             photo = find_photo_by_url(photo_link)
             if photo_required and photo is None:
                 fail_row(number, row, "Файл изображения недоступен", status="Ошибка")
@@ -516,7 +544,14 @@ try:
                 print(f'REVIEW: ID {row["ID"]} - changed after setting sending, no Telegram send')
                 continue
             try:
-                message = telegram.send_message(channel, content, file=photo, schedule=scheduled, parse_mode=None, formatting_entities=desired)
+                if pairs:
+                    def validate():
+                        return (row_matches(sheet, number, sending_row)
+                                and (sheet_id == 0 or entity_signature(entities_for(sheet, number, content)) == entity_signature(desired))
+                                and (scheduled-datetime.now(tz)).total_seconds()>120)
+                    message=telegram.loop.run_until_complete(send_inline_photo(telegram,channel,content,photo,scheduled,desired,pairs,validate,entity_signature))
+                else:
+                    message = telegram.send_message(channel, content, file=photo, schedule=scheduled, parse_mode=None, formatting_entities=desired)
             except Exception as exc:
                 seconds = flood_seconds(exc)
                 if seconds is not None:
@@ -524,7 +559,7 @@ try:
                     # queue/published duplicate checks. No immediate re-send.
                     rejected_request = type(getattr(exc, "request", None)).__name__
                     safe_rejection = rejected_request in ("SendMediaRequest", "SendMessageRequest", "UploadMediaRequest", "SaveFilePartRequest", "SaveBigFilePartRequest")
-                    fail_row(number, sending_row, f"Telegram FloodWait: {seconds} сек; следующая сверка", status="Готов" if safe_rejection else None)
+                    fail_row(number, sending_row, f"Telegram FloodWait: {seconds} сек; следующая сверка", status="Готов" if safe_rejection and not pairs else None)
                     raise SystemExit(75)
                 if type(exc).__name__ in ("MediaCaptionTooLongError", "MessageTooLongError", "EntityBoundsInvalidError"):
                     fail_row(number, sending_row, f"Telegram отклонил публикацию: {type(exc).__name__}; текст сохранён", status="Ошибка")
@@ -536,7 +571,7 @@ try:
             confirmed = None
             for attempt in range(5):
                 queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
-                matches = route_matches(channel, content, scheduled, photo_required, desired, queue)
+                matches = route_matches(channel, content, scheduled, photo_required, desired, queue, pairs)
                 if len(matches) == 1 and matches[0].id == message.id:
                     expected_photo_id = getattr(getattr(message, "photo", None), "id", None)
                     actual_photo_id = getattr(getattr(matches[0], "photo", None), "id", None)
