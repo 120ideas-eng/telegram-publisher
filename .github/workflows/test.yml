@@ -90,6 +90,25 @@ jobs:
           from telethon.errors import RPCError
           from telethon.sessions import StringSession
 
+          def check_markup(reply_markup, label, url, phase):
+              rows = getattr(reply_markup, "rows", None) or []
+              print(phase, "markup:", type(reply_markup).__name__, "rows:", len(rows))
+              found = False
+              for row in rows:
+                  for button in getattr(row, "buttons", None) or []:
+                      payload = getattr(button, "type", None)
+                      actual_text = getattr(button, "text", None)
+                      # Older layers: KeyboardButtonUrl.url. Newer layers:
+                      # KeyboardInlineButton.type = InlineButtonTypeUrl(url=...).
+                      urls = (getattr(button, "url", None), getattr(payload, "url", None))
+                      text_ok = actual_text == label
+                      url_ok = url in urls
+                      print(phase, "button:", type(button).__name__,
+                            "payload:", type(payload).__name__,
+                            "label matches:", text_ok, "URL matches:", url_ok)
+                      found = found or (text_ok and url_ok)
+              return found
+
           async def main():
               api_id = int(os.environ["TELEGRAM_API_ID"])
               api_hash = os.environ["TELEGRAM_API_HASH"]
@@ -101,22 +120,22 @@ jobs:
               label = "Подробнее"
               url = "https://myberlin.online"
               markup = user.build_reply_markup([Button.url(label, url)])
+              if not check_markup(markup, label, url, "LOCAL"):
+                  raise RuntimeError("Local button representation not recognized; no Telegram writes attempted")
 
               async def queue():
                   return (await user(functions.messages.GetScheduledHistoryRequest(
                       peer=channel, hash=0
                   ))).messages
 
-              async def verify(text):
+              async def verify(text, phase):
                   matches = [m for m in await queue()
                              if m.message == text and m.date == when]
                   if len(matches) != 1:
-                      print("Scheduled message not uniquely confirmed")
+                      print(phase, "scheduled message not uniquely confirmed")
                       return None, False
                   msg = matches[0]
-                  rows = getattr(msg.reply_markup, "rows", [])
-                  ok = any(b.text == label and getattr(b, "url", None) == url
-                           for row in rows for b in row.buttons)
+                  ok = check_markup(getattr(msg, "reply_markup", None), label, url, phase)
                   return msg, ok
 
               direct_ok = False
@@ -131,7 +150,7 @@ jobs:
                   channel = await user.get_input_entity(target)
                   me = await user.get_me()
                   original = await user.send_message(channel, marker, schedule=when)
-                  msg, _ = await verify(marker)
+                  msg, _ = await verify(marker, "BEFORE EDIT")
                   if not msg or msg.id != original.id:
                       raise RuntimeError("Test scheduled message not confirmed")
                   try:
@@ -141,7 +160,7 @@ jobs:
                       ))
                   except RPCError as exc:
                       print("Direct edit rejected:", type(exc).__name__)
-                  msg, direct_ok = await verify(marker)
+                  msg, direct_ok = await verify(marker, "AFTER EDIT")
                   direct_ok = bool(direct_ok and msg and msg.id == original.id)
                   print("DIRECT EDIT:", "PASS" if direct_ok else "NOT SUPPORTED")
 
@@ -167,13 +186,19 @@ jobs:
                       ))
                       if not results.results:
                           raise RuntimeError("No inline result; check BotFather /setinline")
+                      selected_result = results.results[0]
+                      inline_message = getattr(selected_result, "send_message", None)
+                      print("INLINE RESULT message:", type(inline_message).__name__)
+                      if not check_markup(getattr(inline_message, "reply_markup", None),
+                                          label, url, "INLINE RESULT"):
+                          raise RuntimeError("Inline result lacks expected markup before scheduling")
                       await user(functions.messages.SendInlineBotResultRequest(
                           peer=channel, query_id=results.query_id,
-                          id=results.results[0].id,
+                          id=selected_result.id,
                           random_id=int.from_bytes(os.urandom(8), "little", signed=True),
                           schedule_date=when
                       ))
-                      msg, inline_ok = await verify(marker + " INLINE")
+                      msg, inline_ok = await verify(marker + " INLINE", "SCHEDULED INLINE")
                       print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
                   if not direct_ok and not inline_ok:
                       if not token:
