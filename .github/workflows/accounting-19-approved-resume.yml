@@ -1,0 +1,234 @@
+name: Accounting remaining 19 – approved rate-limited resume
+on:
+  push:
+    branches: [accounting-19-approved-resume-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/accounting-19-approved-resume-20261224' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Resume only the 19 still-unmodified approved scheduled accounting posts
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import asyncio, hashlib, io, os, json, time, uuid
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from gspread.exceptions import APIError
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, Button, events, functions, types
+          from telethon.sessions import StringSession
+          from inline_buttons import markup_matches, bot_settings
+          from publisher_safety import parse_schedule
+          from photo_drive import find_photo_by_url
+          
+          EXPECTED=[{"n":23,"row":["25","15.1.2027","5:20:00","📝 По гранту сэкономили на аренде. Можно ли потратить остаток на материалы?\n\nДавид планировал 500 € на аренду помещения и 300 € на материалы. Аренда обошлась в 350 €, а материалов понадобилось больше.\n\nПрежде чем перераспределять 150 €, проверьте решение о финансировании и утверждённую смету: допускается ли перенос между статьями, какой лимит действует и нужно ли письменное согласование грантодателя.\n\nВ отчёте сохраняйте утверждённую смету, согласованные изменения и фактические расходы. Не переносите суммы только для того, чтобы таблица сошлась.\n\nFinanzierungsplan – финансовый план проекта.\n\nИсточник: Senatsverwaltung Berlin – 30%-Regel\n\n#нко #гранты #смета\n#Verein #Finanzierungsplan #Zuwendung\n\n📝 @Налоги_de\n📝 @Бухгалтерия_de\n📝 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","432","","https://drive.google.com/file/d/15q0hSuqsvaYaj3Zg6syRBmTyUM2z084C/view","","","","",""],"pairs":[["Грантодатели HORIZONT","https://myberlin.online/uber_uns/foerderer"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":24,"row":["26","16.01.2027","05:20:00","📊 Закрываем год: почему банковская выписка и касса должны сходиться?\n\nНа 31 декабря зафиксируйте отдельные остатки банковских счетов, PayPal и наличных. Сопоставьте каждое поступление и списание с учётной записью. Переводы между своими счетами отметьте парой операций, не как новый доход или расход.\n\nЕсли остаток по учёту отличается от выписки, сначала ищите пропущенные операции, комиссии и переводы. Не подгоняйте цифры вручную.\n\nKontenabstimmung – сверка счетов.\nИсточники: § 145 AO, § 146 AO\n\n#учёт #закрытиегода\n#Buchhaltung #Kontenabstimmung\n\nСохраните чек-лист. 👍\n\n📊 @Налоги_de\n📊 @Бухгалтерия_de\n📊 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","433","","https://drive.google.com/file/d/1l7Jx6oD1Fe5l6nzyXEfG6U5DiC1OuZT-/view","","","","",""],"pairs":[["Виды учёта и отчётности","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":25,"row":["27","17.01.2027","05:20:00","💶 Воскресный кейс: клиент заплатил 80 € наличными\n\nСветлана выставила клиенту счёт и получила деньги наличными. На банковской выписке их нет, но это не значит, что дохода не было.\n\nВ день оплаты отразите поступление 80 € в учёте наличных. Зафиксируйте дату, сумму и номер счёта, сохраните документ об оплате.\n\nЕсли позже Светлана внесёт эти 80 € на банковский счёт, это будет перемещение собственных средств из кассы в банк, а не новый доход. Одну и ту же сумму нельзя учитывать дважды.\n\nKasseneinnahme – поступление в кассу.\nИсточник: § 146 AO\n\n#касса #учёт\n#Kasse #Buchhaltung\n\n💶 @Налоги_de\n💶 @Бухгалтерия_de\n💶 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","434","","https://drive.google.com/file/d/1xOiKKAYe5dvogL1Nw6AYZ9FrA2aTIEzU/view","","","","",""],"pairs":[["Учёт доходов ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":26,"row":["28","18.01.2027","05:20:00","📁 Сколько хранить бухгалтерские документы?\n\nС 2025 года для большинства бухгалтерских первичных документов в Германии действует срок хранения 8 лет. Для бухгалтерских книг и годовых отчётов – 10 лет, а для деловой переписки – 6 лет.\n\nСрок начинается по окончании соответствующего календарного года. Например, счёт от 2026 года обычно хранят до конца 2034 года. Если документ ещё нужен для налоговой проверки, срок может продлиться.\n\nЕсли документы накопились и вы не знаете, с чего начать, можно обратиться за помощью в их сортировке и создании семейного архива. Читайте здесь.\n\nAufbewahrungsfrist – срок хранения.\nИсточники: § 147 AO\n\n#документы #бухгалтерия\n#Aufbewahrung #Buchhaltung\n\nСохраните себе сроки. 👍\n\n📁 @Налоги_de\n📁 @Бухгалтерия_de\n📁 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","435","","https://drive.google.com/file/d/16UTpyp-rGsaZAUb7XbWju7J5S5FiSbvF/view","","","","",""],"pairs":[["Бухгалтерский учёт","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":27,"row":["29","19.01.2027","05:20:00","🧾 Клиент уже оплатил счёт, а вы решили дать ему скидку\n\nСветлана выставила счёт на 200 €, затем согласовала скидку 20 € и вернула эту сумму клиенту. Нельзя просто заменить прежний счёт новым PDF.\n\nОформите документ об уменьшении суммы со ссылкой на первоначальный счёт и сохраните подтверждение возврата. Если операция облагается НДС, скорректируйте налоговую базу в соответствующем периоде.\n\nEntgeltminderung – уменьшение согласованной оплаты.\nИсточники: § 17 UStG, § 146 AO\n\n#счета #скидка\n#Rechnung #Entgeltminderung\n\n🧾 @Налоги_de\n🧾 @Бухгалтерия_de\n🧾 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","436","","https://drive.google.com/file/d/1EK2KhbLdMNGrwju4MY7z3nPw4nQqo-D1/view","","","","",""],"pairs":[["Правила учёта для ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":28,"row":["30","20.01.2027","05:20:00","💶 Деньги двух проектов на одном банковском счёте. Как их разделить?\n\nДавид ведёт бухгалтерию объединения. На один банковский счёт поступают деньги от двух разных проектов. Как понять, какой суммой каждый проект ещё может распоряжаться?\n\nВ учёте каждому поступлению и расходу присвойте соответствующий проект. Считайте остаток по каждому проекту отдельно: начальный остаток плюс поступления минус расходы. Не превращайте внутренние переводы между счетами в доходы.\n\nСумма остатков всех проектов и свободных средств должна сходиться с фактическим общим остатком, с учётом средств в кассе и на других счетах.\n\nProjektbezogene Buchhaltung – учёт по проектам.\nИсточник: § 145 AO\n\n#нко #бухгалтерия\n#Verein #Buchhaltung\n\n🏦 @Налоги_de\n🏦 @Бухгалтерия_de\n🏦 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","437","","https://drive.google.com/file/d/1DcITOjS5fadm5mrMsuigHFj768gLxJ-4/view","","","","",""],"pairs":[["Как HORIZONT ведёт отчёты","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":29,"row":["31","21.01.2027","05:20:00","🤝 Пожертвование с назначением: как вести его в учёте НКО\n\nДавид получил 300 € с пометкой «на детское мероприятие». Это не просто свободные деньги организации. Отметьте назначение поступления в учёте и связывайте последующие расходы с этим направлением.\n\nЕсли мероприятие отменилось, не переносите сумму автоматически на другой проект: сначала выясните условия пожертвования.\n\nZweckgebundene Spende – пожертвование с целевым назначением.\nИсточники: § 63 AO\n\n#нко #пожертвования\n#Verein #Spenden\n\nПроверяйте назначение платежа до расходования средств. 👍\n\n🤝 @Налоги_de\n🤝 @Бухгалтерия_de\n🤝 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","438","","https://drive.google.com/file/d/1MKTFvE-vaKzHhDlqCdpMyrAacSd7rujg/view","","","","",""],"pairs":[["Пожертвования HORIZONT","https://myberlin.online/donate"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":30,"row":["32","22.01.2027","05:20:00","📋 Как подготовить реестр расходов по гранту, чтобы не пересобирать его в конце проекта?\n\nДавиду стоит сразу завести одну строку на каждый расход: дата, номер документа, контрагент, сумма и статья утверждённой сметы. Рядом сохранять счёт, чек и подтверждение оплаты.\n\nОтдельно фиксируйте возвраты и отклонения от сметы. Конкретный состав отчётных документов определяется договором с грантодателем.\n\nBelegliste – реестр подтверждающих документов.\nИсточники: § 63 AO, § 145 AO\n\n#гранты #отчётность\n#Fördermittel #Belegliste\n\nСохраните этот порядок до начала следующего проекта. 👍\n\n📋 @Налоги_de\n📋 @Бухгалтерия_de\n📋 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","439","","https://drive.google.com/file/d/1EUEBrOJa6pfouYcXnsOH_FAUVBFGrnG8/view","","","","",""],"pairs":[["Отчётность HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":31,"row":["33","23.01.2027","05:20:00","💰 Как проверить остаток кассы в конце месяца\n\nНе ограничивайтесь суммой в таблице: пересчитайте наличные. Запишите фактический остаток, дату и результат сверки с учётом. Если обнаружили разницу, проверьте документы и найдите причину, а не исправляйте старые операции задним числом.\n\nКассовые поступления и расходы при ведении соответствующих записей фиксируются ежедневно.\n\nKassenbestand – остаток наличных в кассе.\nИсточники: § 146 AO\n\n#касса #закрытиемесяца\n#Kassenbestand #Buchhaltung\n\nСохраните чек-лист. 👍\n\n💰 @Налоги_de\n💰 @Бухгалтерия_de\n💰 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","440","","https://drive.google.com/file/d/1d9rZM8EQzXsz9au3e-MMjr6wpsEovUuN/view","","","","",""],"pairs":[["Виды бухгалтерского учёта","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":32,"row":["34","24.01.2027","05:20:00","📅 Воскресный кейс: счёт декабрьский, а деньги пришли в январе\n\nСветлана выставила счёт на 450 € 20 декабря 2026 года. Клиент оплатил его 18 января 2027 года.\n\nЕсли Светлана определяет прибыль методом EÜR, эти 450 € учитываются как доход января 2027 года. Дата выставления счёта сама по себе не определяет, в каком году возникает доход.\n\nПри балансовом учёте действуют другие правила. Для регулярных платежей на стыке года тоже есть исключение.\n\nZuflussprinzip – принцип фактического поступления денежных средств.\nИсточник: § 11 EStG\n\n#бухгалтерия #доходы\n#EÜR #Zuflussprinzip\n\n📅 @Налоги_de\n📅 @Бухгалтерия_de\n📅 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","441","","https://drive.google.com/file/d/1__zccZwZT8aK8refqcYcxZMfHR90rdfs/view","Обновить","","","",""],"pairs":[["Что такое EÜR?","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":33,"row":["35","25.01.2027","05:20:00","📂 Меняете бухгалтера? Что нужно забрать у предыдущего?\n\nПеред переходом к новому бухгалтеру проверьте, остались ли у вас документы и данные за предыдущие годы: учётные регистры, отчёты, поданные декларации, подтверждения отправки и электронные первичные документы.\n\nЕсли использовалась бухгалтерская программа, договоритесь о передаче данных в подходящем электронном формате. Одних PDF может быть недостаточно для налоговой проверки.\n\nОбязанность хранить документы остаётся у налогоплательщика, даже если бухгалтер поменялся.\n\nDatenexport – выгрузка данных.\nИсточник: § 147 AO\n\n#бухгалтерия #документы\n#Buchhaltung #Datenexport\n\n📂 @Налоги_de\n📂 @Бухгалтерия_de\n📂 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","442","","https://drive.google.com/file/d/157nuP88x6mL4sv3w_ybtH3WCQcSVR6_q/view","Обновить","","","",""],"pairs":[["Как организовать архив","https://myberlin.online/geld/strukturierung-dokumente"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":34,"row":["36","26.01.2027","05:20:00","🧾 Счёт выписан не на того получателя. Что делать?\n\nДавид заказал оборудование за 500 € для объединения, но поставщик оформил счёт на его личное имя. Оплата прошла со счёта НКО.\n\nПрежде чем передавать документ бухгалтеру, попросите поставщика исправить получателя: указать полное наименование и адрес объединения. Самостоятельно менять чужой счёт нельзя.\n\nЕсли общая сумма покупки не превышает 250 €, в счёте вообще не обязательно указывать имя и адрес покупателя. Поэтому для обычных покупок в магазине достаточно чека, оформленного по требованиям § 33 UStDV. Но если конкретный грантодатель требует именной счёт, нужно соблюдать и его условия.\n\nRechnungsempfänger – получатель счёта.\nИсточники: § 14 UStG, § 33 UStDV\n\n#счета #бухгалтерия\n#Rechnung #Buchhaltung\n\n🧾 @Налоги_de\n🧾 @Бухгалтерия_de\n🧾 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","443","","https://drive.google.com/file/d/1A9bCkHKNfCUuKqVuGmhQWWvy-fapBusc/view","Обновить","","","",""],"pairs":[["Как хранить документы","https://myberlin.online/geld/strukturierung-dokumente"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":35,"row":["37","27.01.2027","05:20:00","💶 Пополнение рабочего счёта собственными деньгами – это доход?\n\nСветлана перевела 500 € со своего личного счёта на счёт своего ИП, чтобы оплатить рабочие расходы.\n\nДля предпринимателя это частное внесение средств, а не доход от продажи товаров или услуг. В учёте его обозначают отдельно. Обратный перевод денег себе также не превращается автоматически в расход бизнеса.\n\nPrivateinlage – внесение личных средств.\nPrivatentnahme – изъятие средств на личные цели.\nИсточник: § 4 EStG\n\n#ип #бухгалтерия\n#Privateinlage #Privatentnahme\n\n💶 @Налоги_de\n💶 @Бухгалтерия_de\n💶 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","444","","https://drive.google.com/file/d/1mRZc6OAWAwZNH9_qmojsJFwlG8L_ODab/view","Обновить","","","",""],"pairs":[["Ведение учёта для ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":36,"row":["38","28.01.2027","05:20:00","💶 Член объединения внёс личные деньги на счёт НКО. Может ли он их забрать обратно?\n\nМарина работает по трудовому договору и является членом Verein. Она перечислила 500 € на счёт объединения, чтобы оно могло вовремя оплатить расходы мероприятия. Через месяц организация получила финансирование и вернула Марине деньги.\n\nДавиду как председателю правления нужно заранее оформить с Мариной договор беспроцентного займа: указать сумму и срок возврата. В бухгалтерии поступление отражается как задолженность перед Мариной, а возврат – как погашение этой задолженности, а не новый расход по мероприятию.\n\nЕсли деньги были внесены как пожертвование, вернуть их по той же схеме нельзя.\n\nDarlehen eines Vereinsmitglieds – заём от члена объединения.\nИсточник: § 488 BGB\n\n#нко #бухгалтерия\n#Verein #Darlehen\n\n💶 @Налоги_de\n💶 @Бухгалтерия_de\n💶 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","445","","https://drive.google.com/file/d/1CSXUtwix0mn-5boi_mzmJuUBXIdy_Esl/view","Обновить","","","",""],"pairs":[["Финансы HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":37,"row":["39","29.01.2027","05:20:00","🧾 Kleinunternehmer по ошибке указал НДС в счёте. Что теперь?\n\nСветлана договорилась с предпринимателем об оплате 100 €, но выставила счёт на 119 €, выделив 19 € НДС.\n\n1️⃣ Аннулируйте ошибочный счёт и выдайте новый на 100 €, с указанием освобождения от НДС по § 19 UStG.\n2️⃣ Отправьте оба документа клиенту. Если он уже заплатил 119 €, верните 19 €.\n3️⃣ Если ошибочный НДС уже задекларирован, скорректируйте его в налоговом периоде исправления.\n\nС 2025 года для Kleinunternehmer применяется § 14c Abs. 1 UStG. Если услуга действительно оказана частному конечному потребителю, ошибочный НДС сам по себе не создаёт такой налоговой задолженности.\n\nИсточники: § 14c UStG, BMF, 18.03.2025\n\n#ндс #счета\n#Kleinunternehmer #Umsatzsteuer\n\n🧾 @Налоги_de\n🧾 @Бухгалтерия_de\n🧾 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","446","","https://drive.google.com/file/d/1SRuWvCKInI3Vqt3pqBSsO1L_orp9cY9f/view","Обновить","","","",""],"pairs":[["Как вести учёт ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":38,"row":["40","30.01.2027","05:20:00","↩️ Поставщик вернул часть денег. Как учесть возврат?\n\nДавид купил материалы на 200 € для мероприятия. Позже поставщик вернул 40 € за недоставленный товар.\n\nОтразите возврат отдельной операцией со ссылкой на первоначальную покупку. Сохраните документ поставщика и подтверждение поступления денег. В реестре расходов проекта фактически осталось 160 €, а не 200 €.\n\nНе удаляйте исходную покупку: история должна быть понятна при проверке.\n\nRückerstattung – возврат денежных средств.\nИсточник: § 146 AO\n\n#нко #расходы\n#Buchhaltung #Rückerstattung\n\n↩️ @Налоги_de\n↩️ @Бухгалтерия_de\n↩️ @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","447","","https://drive.google.com/file/d/1r2QogiX9IP9vBzGpPo19vY7OIPnDxX7J/view","Обновить","","","",""],"pairs":[["Отчётность HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":39,"row":["41","31.01.2027","05:20:00","📋 Воскресный кейс: на счёте деньги есть, а платить за них ещё предстоит\n\nНа конец января Давид видит на банковском счёте объединения 1 800 €. Но 500 € уже предназначены для неоплаченного счёта за мероприятие, ещё 800 € относятся к целевому гранту.\n\nДля планирования свободных средств нельзя ориентироваться только на банковский остаток. В приведённом примере свободно 500 €, если других обязательств и ограничений нет.\n\nПеред новым мероприятием проверьте не только остаток денег, но и обязательства, которые ещё предстоит оплатить.\n\nOffene Verbindlichkeiten – непогашенные обязательства.\nИсточник: § 63 AO\n\n#нко #финансы\n#Verein #Buchhaltung\n\n📋 @Налоги_de\n📋 @Бухгалтерия_de\n📋 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","448","","https://drive.google.com/file/d/1sn3VD7wzCRCEzqI-hH9pKRejxQDOHvza/view","Обновить","","","",""],"pairs":[["Как HORIZONT ведёт отчёты","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":40,"row":["42","02.02.2027","05:10:00","🏦 Банк отказал ИП в открытии первого счёта. Что делать?\n\nСветлана зарегистрировала Gewerbe, но банк отказал ей в открытии рабочего счёта.\n\nПо § 31 Abs. 1 ZKG право на Basiskonto есть у потребителя. Для преимущественно деловых операций такое право не предусмотрено, даже если счёт первый.\n\nЧто делать:\n1️⃣ Попросить письменное объяснение отказа и подать жалобу в сам банк.\n2️⃣ Обратиться в другой банк или лицензированное платёжное учреждение.\n3️⃣ Если есть признаки дискриминации, проверить основания по § 19 AGG. Срок предъявления требований – два месяца (§ 21 Abs. 5 AGG).\n\nОтдельный бизнес-счёт для ИП по общему правилу не обязателен. Использовать личный для бизнеса можно, только если банк это разрешает. В учёте личные и деловые операции разделяем.\n\nИсточники: § 31 ZKG, § 13 BGB, § 19 AGG, § 21 AGG.\n\n#ИП #БанковскийСчёт\n#Geschäftskonto #Basiskonto\n\n💳 @Налоги_de\n💳 @Бухгалтерия_de\n💳 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","449","","https://drive.google.com/file/d/1VCwU78w6R5f18O1SraAka1D5jjVJz_x5/view","","","","",""],"pairs":[["Свой бизнес в Германии","https://myberlin.online/selbstndigkeit"],["Полистать канал о налогах","https://t.me/saldo_de"]]},{"n":41,"row":["43","18.02.2027","05:10:00","🏦 Банк отказал Verein в первом счёте. Что делать?\n\nДавид, председатель правления e.V., получил отказ. Как принимать взносы и гранты?\n\nПраво на Basiskonto (§ 31 Abs. 1 ZKG, § 13 BGB) есть у физлиц-потребителей, не у Verein.\n\n1️⃣ Запросить письменную причину отказа.\n2️⃣ Подготовить устав, выписку из Vereinsregister, документы представителей и сведения о деятельности (§ 26 BGB, § 10 GwG).\n3️⃣ Подать заявку в местную Sparkasse, банк или платёжное учреждение для e.V.\n\nПублично-правовая Sparkasse не обязана принимать любой Verein. Но если она открывает счета сопоставимым клиентам, отказ без объективной причины недопустим (Art. 3 Abs. 1 GG). Жалобу можно направить в банк и Sparkassenaufsicht.\n\nНе смешиваем средства Verein с личными: счёт – на имя объединения.\n\nVereinsregister – реестр объединений.\n\nИсточники: § 31 ZKG, § 26 BGB, § 10 GwG, Art. 3 GG\n\n#НКО #Счёт\n#Verein #Vereinskonto\n\n🏦 @Налоги_de\n🏦 @Бухгалтерия_de\n🏦 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","saldo_de","Запланировано","450","","https://drive.google.com/file/d/1PCF__XY93KfuG4URRGda175Pz3dI8Wqk/view","","","","",""],"pairs":[["Как устроен HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/saldo_de"]]}]
+          TZ=ZoneInfo('Europe/Berlin')
+          def sig(es): return sorted(bytes(e) for e in es or [])
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def safe_time(d): return (d-datetime.now(TZ)).total_seconds()>7200
+          def verify_row(sheet,n,expected): return (sheet.row_values(n)+['']*14)[:14]==expected
+          def positive_delete_ack(res,id):
+              u=list(getattr(res,'updates',[]) or [])
+              if getattr(res,'update',None) is not None: u.append(res.update)
+              a=[x for x in u if isinstance(x,types.UpdateDeleteScheduledMessages) and id in x.messages]
+              return len(a)==1 and not getattr(a[0],'sent_messages',None)
+          class LimitedHTTPClient(gspread.HTTPClient):
+              def __init__(self,*args,**kwargs):
+                  super().__init__(*args,**kwargs)
+                  self._last_request_at=0.0
+              def request(self,*args,**kwargs):
+                  for attempt in range(5):
+                      delay=1.6-(time.monotonic()-self._last_request_at)
+                      if delay>0: time.sleep(delay)
+                      self._last_request_at=time.monotonic()
+                      try: return super().request(*args,**kwargs)
+                      except APIError as exc:
+                          status=getattr(getattr(exc,'response',None),'status_code',None)
+                          if status!=429 or attempt==4: raise
+                          time.sleep(min(2**(attempt+1),30))
+          async def main():
+              api_id=int(os.environ['TELEGRAM_API_ID'])
+              api_hash=os.environ['TELEGRAM_API_HASH']
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
+              inlinebot=TelegramClient(StringSession(),api_id,api_hash)
+              pending=None
+              successes=[]
+              failed=[]
+              try:
+                  assert len(EXPECTED)==19 and len({r['row'][0] for r in EXPECTED})==19
+                  assert len({r['row'][6] for r in EXPECTED})==19
+                  await user.connect()
+                  user.flood_sleep_threshold=0
+                  assert await user.is_user_authorized(), 'user session unauthorized'
+                  dest=await user.get_entity('saldo_de')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='saldo_de','wrong channel'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)), 'no rights'
+                  token,name=bot_settings()
+                  inlinebot.flood_sleep_threshold=0
+                  await inlinebot.start(bot_token=token)
+                  bot=await inlinebot.get_me()
+                  assert bot.bot and (bot.username or '').lower()==name=='myberlin_media_bot','wrong bot'
+                  bot_entity=await user.get_input_entity(name)
+                  me=await user.get_me()
+                  credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sheet=gspread.authorize(credentials,http_client=LimitedHTTPClient).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840004)
+                  assert sheet.title=='4. Бухгалтерия'
+                  assert sheet.row_values(1)[10:14]==['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2']
+                  async def queue():
+                      res=await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert hasattr(res,'messages'),'queue unavailable'
+                      return res.messages
+                  @inlinebot.on(events.InlineQuery)
+                  async def answer(event):
+                      p=pending
+                      if p is None or event.sender_id!=me.id or event.text!=p['nonce']: return
+                      p['photo'].seek(0)
+                      result=await event.builder.photo(p['photo'],id=p['nonce'],text=p['text'],parse_mode=None,buttons=[Button.url(a,b) for a,b in p['pairs']])
+                      result.send_message.entities=list(p['entities'])
+                      await event.answer([result],cache_time=0,private=True)
+                  for rec in EXPECTED:
+                      n,row,pairs=rec['n'],rec['row'],tuple(tuple(p) for p in rec['pairs'])
+                      postid=row[0]
+                      old_id=int(row[6])
+                      d=parse_schedule(row[1],row[2],TZ)
+                      new_id=None
+                      new_photo_id=None
+                      old_photo_id=None
+                      old_sig=None
+                      old_bytes=None
+                      send_attempted=False
+                      deletion_attempted=False
+                      try:
+                          assert row[4]=='saldo_de' and row[5]=='Запланировано' and row[6] and not any(row[10:14]),'not approved scheduled source'
+                          assert len(pairs)==2 and safe_time(d),'invalid buttons or date too close'
+                          assert len(row[3].encode('utf-16-le'))//2<=1024,'caption too long'
+                          assert verify_row(sheet,n,row),'sheet row changed, stop this row'
+                          async def oldmatches(q):
+                              a=[m for m in q if m.id==old_id]
+                              return len(a)==1 and a[0].date==d and a[0].message==row[3] and bool(a[0].photo) and (old_photo_id is None or a[0].photo.id==old_photo_id) and (old_sig is None or sig(a[0].entities)==old_sig) and not a[0].reply_markup
+                          def sameposts(q): return [m for m in q if m.message==row[3] and m.date==d]
+                          async def newverify(m):
+                              if m.id!=new_id or m.message!=row[3] or m.date!=d or not m.photo or m.photo.id!=new_photo_id or m.via_bot_id!=bot.id or sig(m.entities)!=old_sig or not markup_matches(m,pairs): return False
+                              b=await user.download_media(m,bytes)
+                              return isinstance(b,bytes) and digest(b)==digest(old_bytes)
+                          async def rollback_new(q):
+                              # Only own newly scheduled candidate, never normal message deletion.
+                              if not safe_time(d) or not await oldmatches(q):
+                                  print('REVIEW rollback unsafe',postid,old_id,new_id);return False
+                              matches=[m for m in sameposts(q) if m.id!=old_id and m.via_bot_id==bot.id and markup_matches(m,pairs)]
+                              if new_id is not None: matches=[m for m in matches if m.id==new_id]
+                              if not matches:
+                                  return len(sameposts(q))==1
+                              if len(matches)!=1:
+                                  print('REVIEW ambiguous new copies',postid,old_id,new_id);return False
+                              mid=matches[0].id
+                              res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                              q2=await queue()
+                              ok=positive_delete_ack(res,mid) and not any(m.id==mid for m in q2) and await oldmatches(q2) and len(sameposts(q2))==1
+                              print('ROLLBACK',postid,'new only',mid,'confirmed' if ok else 'NOT confirmed')
+                              return ok
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'original absent/changed or duplicate'
+                          old=next(m for m in q if m.id==old_id)
+                          old_photo_id=old.photo.id
+                          entities=list(old.entities or [])
+                          old_sig=sig(entities)
+                          old_bytes=await user.download_media(old,bytes)
+                          assert isinstance(old_bytes,bytes) and old_bytes,'original photo unavailable'
+                          photo=find_photo_by_url(row[8])
+                          assert photo and photo.getvalue(),'source photo missing'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before inline query'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed'
+                          nonce='publisher-'+uuid.uuid4().hex
+                          pending={'nonce':nonce,'photo':photo,'text':row[3],'pairs':pairs,'entities':entities}
+                          try:
+                              results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=bot_entity,peer=chan,query=nonce,offset='')),timeout=60)
+                          finally:
+                              pending=None
+                          assert len(results.results)==1,'unexpected inline result count'
+                          selected=results.results[0]
+                          assert selected.id==nonce and getattr(selected,'photo',None),'inline photo missing'
+                          payload=selected.send_message
+                          assert payload.message==row[3] and sig(payload.entities)==old_sig and markup_matches(payload,pairs),'inline payload differs'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before send'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed before send'
+                          send_attempted=True
+                          response=await user(functions.messages.SendInlineBotResultRequest(peer=chan,query_id=results.query_id,id=selected.id,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=d))
+                          u=list(getattr(response,'updates',[]) or [])
+                          if getattr(response,'update',None) is not None: u.append(response.update)
+                          created=[x.message for x in u if isinstance(x,types.UpdateNewScheduledMessage)]
+                          assert len(created)==1,'new scheduled acknowledgment absent'
+                          new_id=created[0].id
+                          new_photo_id=selected.photo.id
+                          assert getattr(created[0].photo,'id',None)==new_photo_id,'scheduled photo ID differs'
+                          q=await queue(); new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]),'new photo SHA, text, date, entities, or buttons mismatch'
+                          assert await oldmatches(q) and len(sameposts(q))==2,'old changed or unexpected duplicates'
+                          assert verify_row(sheet,n,row) and safe_time(d),'row changed before original removal'
+                          q=await queue();new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and await oldmatches(q) and len(sameposts(q))==2 and safe_time(d),'last verification failed'
+                          print('VERIFIED',postid,old_id,'->',new_id,'photo SHA',digest(old_bytes),'entities',len(entities),'date',d.isoformat())
+                          deletion_attempted=True
+                          res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
+                          q=await queue()
+                          assert positive_delete_ack(res,old_id) and not any(m.id==old_id for m in q),'old deletion acknowledgment or queue mismatch'
+                          new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and len(sameposts(q))==1,'new not unique after removal'
+                          assert verify_row(sheet,n,row),'sheet row changed after Telegram verification; manual reconciliation'
+                          expected=list(row);expected[6]=str(new_id);expected[10:14]=[v for pair in pairs for v in pair]
+                          sheet.batch_update([{'range':f'G{n}','values':[[str(new_id)]]},{'range':f'K{n}:N{n}','values':[expected[10:14]]}],value_input_option='RAW')
+                          assert verify_row(sheet,n,expected),'table read-back mismatch'
+                          successes.append((postid,old_id,new_id))
+                          print('PASS',postid,old_id,new_id,d.isoformat(),'photo unchanged, exact entities, 2 buttons, sheet verified, 1 scheduled')
+                      except Exception as exc:
+                          pending=None
+                          reason=str(exc) if isinstance(exc,AssertionError) else type(exc).__name__
+                          print('FAIL',postid,old_id,new_id,reason)
+                          if send_attempted and not deletion_attempted:
+                              try:
+                                  q=await queue()
+                                  if not await rollback_new(q):
+                                      print('REVIEW',postid,'new send/rollback outcome uncertain, inspect queue before retry')
+                              except Exception as re:
+                                  print('REVIEW',postid,'new rollback uncertain',type(re).__name__)
+                          if deletion_attempted:
+                              print('REVIEW',postid,'original deletion attempted; never retry automatically; inspect IDs',old_id,new_id)
+                          failed.append((postid,old_id,new_id,reason))
+                          seconds=getattr(exc,'seconds',0)
+                          if seconds:
+                              print('FLOODWAIT',seconds,'seconds')
+                              if seconds>45:
+                                  print('Stopping this run to respect Telegram rate limit')
+                                  break
+                              await asyncio.sleep(seconds+2)
+                      await asyncio.sleep(10)
+                  print('BATCH_RESULT',json.dumps({'success':successes,'failed':failed,'remaining':[r['row'][0] for r in EXPECTED if r['row'][0] not in {x[0] for x in successes+failed}]},ensure_ascii=False))
+                  if failed or len(successes)!=len(EXPECTED): raise RuntimeError('One or more approved rows not completed; see exact IDs, do not rerun without read-only reconciliation')
+              finally:
+                  pending=None
+                  await inlinebot.disconnect()
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
