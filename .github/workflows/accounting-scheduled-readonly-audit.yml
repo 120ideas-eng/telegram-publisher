@@ -69,6 +69,7 @@ jobs:
                           if markup:ok+=1
                           else:bad+=1
                       print('TOTAL',username,len(rows),len(q),'two rows',ok,'exceptions',bad,'extra IDs',sorted(extras))
+                      assert ok==total and bad==0
                   print('READ_ONLY_COMPLETE')
               finally: await c.disconnect()
           asyncio.run(main())
