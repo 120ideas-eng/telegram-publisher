@@ -1,0 +1,233 @@
+name: Food Guide – approved exact replacement of 20 scheduled posts
+on:
+  push:
+    branches: [food-20-approved-exact-replacements-20261225]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-20-approved-exact-replacements-20261225' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Add approved buttons to 20 existing unpublished Food posts only
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import asyncio, hashlib, io, os, json, time, uuid
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from gspread.exceptions import APIError
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, Button, events, functions, types
+          from telethon.sessions import StringSession
+          from inline_buttons import markup_matches, bot_settings
+          from publisher_safety import parse_schedule
+          from photo_drive import find_photo_by_url
+          
+          EXPECTED=[{"n":2,"row":["5","28.12.2026","06:10:00","🥗 Оливье, селёдка под шубой, мимоза… И Новый год на крыше Берлина!\n\nСегодня мы собираемся за столом на празднике «Круг тепла». Если у вас не получается прийти сегодня, не расстраивайтесь – ждём вас 31 декабря!\n\nБудем вместе встречать 2027 год с любимыми новогодними блюдами, танцами, играми и видом на ночной Берлин. Приходите с детьми, друзьями или самостоятельно.\n\n📅 31.12.2026 – 01.01.2027\n🕐 22:00–02:00\n📍 Spandauer Straße 2, 10178 Berlin\n\n💬 Регистрация и вопросы – Яна\n🔗 Подробнее на сайте\n\nОрганизаторы: HORIZONT и соседское сообщество «На районі».\nПри финансовой поддержке Stadtteilkasse Alexanderplatz.\n\n#Берлин #НовыйГод #ПраздничныйСтол\n#Berlin #Silvester #Neujahr\n\nСтавьте ❤️, если встретимся за новогодним столом!\n\n🍎 @Теперь я живу в Берлине\n🍇 @Берлинские вкусняшки\n🥦 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","113","","https://drive.google.com/file/d/1aiuEVV2FJZBPkSFni1GiIJ3o1qXXUzhP/view","","Магазины в праздничные дни","https://myberlin.online/shopping/open-shops-berlin","Что такое раклет","https://t.me/myberlin_online/647"],"pairs":[["Магазины в праздничные дни","https://myberlin.online/shopping/open-shops-berlin"],["Что такое раклет","https://t.me/myberlin_online/647"]]},{"n":3,"row":["6","31.12.2026","06:10:00","🥂 С наступающим 2027 годом!\n\nПусть новый год будет щедрым на вкусные открытия, тёплые встречи и счастливые моменты за одним столом с близкими.\n\nА мы сегодня встречаем Новый год на крыше в центре Берлина! На праздничном столе – оливье, селёдка под шубой, мимоза и другие любимые новогодние блюда.\n\nЕщё есть несколько свободных мест. Приходите, будем рады встретить 2027 год вместе!\n\n📅 31.12.2026 – 01.01.2027\n🕐 22:00–02:00\n📍 Spandauer Straße 2, 10178 Berlin\n\n💬 Регистрация и вопросы – Яна\n🔗 Подробнее на сайте\n\nОрганизаторы: HORIZONT и соседское сообщество «На районі».\nПри финансовой поддержке Stadtteilkasse Alexanderplatz.\n\n#НовыйГод #Берлин\n#Silvester #Neujahr #Berlin\n\nСтавьте ❤️, если встретимся сегодня!\n\n🍊 @Теперь я живу в Берлине\n🍇 @Берлинские вкусняшки\n🥝 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","114","","https://drive.google.com/file/d/1FQKlxoAgZmBaQ9uRINA4xKFz60LMCe_E/view","","Безопасный Новый год в Берлине","https://myberlin.online/berlin-life/silvester-sicherheit","Новогодние традиции Германии","https://t.me/myberlin_online/662"],"pairs":[["Безопасный Новый год в Берлине","https://myberlin.online/berlin-life/silvester-sicherheit"],["Новогодние традиции Германии","https://t.me/myberlin_online/662"]]},{"n":4,"row":["11","01.01.2027","06:10:00","🍽 Новый год – повод взглянуть на еду немного иначе\n\nВ новогоднюю ночь мы с удовольствием ели любимые блюда. А что, если в новом году начать не с очередной диеты, а с простого вопроса: что мы едим, из чего и как приготовлена наша еда?\n\nВ индийской традиции есть понятие «прасад» – пища, приготовленная с вниманием, с благодарностью предложенная Богу и разделённая с другими.\n\nМне интересна эта традиция не как система запретов, а как повод задуматься о своём отношении к еде.\n\nНа нашем канале по-прежнему будут сосиски, мясные блюда, яйца, глинтвейн и десерты. А ещё – свежие продукты, новые рецепты, специи, знакомство с разными культурами питания.\n\nКак вам такой план на новый год?\n\n#Еда #КультураПитания\n#Berlin #Esskultur\n\n🍓 @Теперь я живу в Берлине\n🥑 @Берлинские вкусняшки\n🍋 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","119","","https://drive.google.com/file/d/1P-wJ3RTaA_QEnZvTC7r_D8bQqtmdxCFf/view","Обновить","Бесплатные магазины Берлина","https://myberlin.online/shopping/tauschladen-shops-berlin","Продукты со скидкой","https://t.me/myberlin_online/3313"],"pairs":[["Бесплатные магазины Берлина","https://myberlin.online/shopping/tauschladen-shops-berlin"],["Продукты со скидкой","https://t.me/myberlin_online/3313"]]},{"n":5,"row":["12","03.01.2027","06:10:00","🍩 Почему в Берлине пончик называется Pfannkuchen?\n\nЕсли вы закажете Pfannkuchen в Берлине, не удивляйтесь, когда вместо блина вам принесут круглый жареный пончик с начинкой.\n\nВ других частях Германии его называют Berliner или Krapfen. А здесь, в Берлине, это именно Pfannkuchen. А если хочется именно блинов 🥞, в Берлине лучше заказать Eierkuchen.\n\nВ берлинских пекарнях их можно найти круглый год. Классический вариант – с вареньем внутри и сахарной пудрой сверху.\n\nPfannkuchen – Duden\n\nА у вас было такое, что вы заказывали в Германии одно, а получали совсем другое? 😁\n\n#Берлин #НемецкаяКухня\n#Berlin #Pfannkuchen\n\n🍓 @Теперь я живу в Берлине\n🥝 @Берлинские вкусняшки\n🍐 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони\n\nФото: Sebastian Koppehel, CC BY 4.0, кадрировано.","BerlinFood","Запланировано","120","","https://drive.google.com/file/d/1AxEXRYgphb6Wiamwb-ylbP4shuXCGfAk/view","Обновить","Берлинская уличная еда","https://myberlin.online/food/street-food","История немецкого брецеля","https://t.me/myberlin_online/975"],"pairs":[["Берлинская уличная еда","https://myberlin.online/food/street-food"],["История немецкого брецеля","https://t.me/myberlin_online/975"]]},{"n":6,"row":["13","04.01.2027","06:10:00","🥣 Чечевичный суп для холодного понедельника\n\nКогда на улице серо и холодно, хочется чего-то горячего и сытного. А красную чечевицу не нужно заранее замачивать.\n\nНа 3–4 порции: 200 г красной чечевицы, морковь, луковица, 400 г измельчённых томатов, 800 мл воды или бульона, соль и щепотка кумина.\n\nОбжарьте лук и морковь в масле, добавьте специи, промытую чечевицу, томаты и воду. Варите около 20 минут, пока чечевица не станет мягкой. Можно измельчить блендером, а перед подачей добавить немного лимонного сока.\n\nГотовите чечевицу дома или пока только присматриваетесь к ней? ❤️\n\n#Рецепты #Чечевица\n#Linsen #Rezept\n\n🍓 @Теперь я живу в Берлине\n🥝 @Берлинские вкусняшки\n🍐 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони\n\nФото: jules, CC BY 2.0, фон удалён.","BerlinFood","Запланировано","121","","https://drive.google.com/file/d/1m5452191JqEOYxWO25AR7IyfFM5a-OqM/view","Обновить","Выгодные покупки продуктов","https://myberlin.online/shopping/aktion-sonderangebotopen-discount-berlin","Супы и рецепты","https://t.me/ne_prosto_eda"],"pairs":[["Выгодные покупки продуктов","https://myberlin.online/shopping/aktion-sonderangebotopen-discount-berlin"],["Супы и рецепты","https://t.me/ne_prosto_eda"]]},{"n":7,"row":["8","6.1.2027","6:10:00","🥬 Три фермерских рынка на ближайшие дни\n\n🥖 Ökomarkt am Kollwitzplatz\n07.01, четверг, 12:00–18:00. Хлеб, фермерские сыры, сезонные овощи, супы и горячая пицца.\n📍 Wörtherstraße 34–39, 10435 Berlin.\nИнформация организатора\n\n🍎 Ökomarkt im Hansaviertel\n08.01, пятница, 12:00–18:30. Сертифицированные биопродукты, многие – напрямую от производителей.\n📍 Altonaer Straße / Klopstockstraße, 10557 Berlin.\nИнформация организатора\n\n🧀 Ökomarkt der Domäne Dahlem\n09.01, суббота, 08:00–13:00. Овощи, фрукты, хлеб, мясо, яйца и сыр из Берлина и Бранденбурга.\n📍 Königin-Luise-Straße 49, 14195 Berlin.\nИнформация организатора\n\n#Берлин #ФермерскиеРынки\n#Berlin #Ökomarkt #Wochenmarkt\n\nСохраните адреса для ближайших выходных! ❤️\n\n🍒 @Теперь я живу в Берлине\n🥦 @Берлинские вкусняшки\n🥕 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","116","","https://drive.google.com/file/d/18rVq3qBK3fx-dUsxF973D4XmbUpeKbql/view","","Покупки в Берлине","https://myberlin.online/shopping","Карта кафе и ресторанов","https://t.me/myberlin_online/3087"],"pairs":[["Покупки в Берлине","https://myberlin.online/shopping"],["Карта кафе и ресторанов","https://t.me/myberlin_online/3087"]]},{"n":8,"row":["14","08.01.2027","06:10:00","🍚 Еда как знак благодарности: что такое прасад?\n\nВ индийской культуре есть интересная традиция: приготовленную еду сначала предлагают божеству, а затем делят между людьми. Такая пища называется прасадом.\n\nЭто могут быть рис с овощами и пряностями, лепёшки, чечевица, фрукты или сладости. В вайшнавской традиции прасад готовят из вегетарианских продуктов.\n\nМне здесь интересна сама мысль: можно готовить не на бегу, а с вниманием к продуктам и к тем, кто будет сидеть за столом. Для этого совсем не обязательно менять свои убеждения или привычный рацион.\n\nА вы когда-нибудь пробовали прасад?\n\nО традиции прасада\n\n#КультураПитания #Прасад\n#Esskultur #Prasad\n\n🍑 @Теперь я живу в Берлине\n🍏 @Берлинские вкусняшки\n🍇 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","122","","https://drive.google.com/file/d/19djkwaKLh_3Erm9ylZC3TAvZr4E59oQq/view","Обновить","Индийские легенды и традиции","https://t.me/myberlin_online/3297","",""],"pairs":[["Индийские легенды и традиции","https://t.me/myberlin_online/3297"]]},{"n":9,"row":["9","10.01.2027","06:10:00","🍰 Пирог с годовыми кольцами в берлинской кондитерской\n\nBaumkuchen – необычный немецкий десерт, который выпекают тонким слоем за слоем на вращающемся валике. На разрезе он похож на спил дерева.\n\nВ исторической Konditorei Buchwald в районе Hansaviertel это фирменное лакомство. Здесь его готовят с марципаном, покрывают абрикосовым джемом, шоколадом или глазурью.\n\nМожно совместить прогулку вдоль Шпрее или по Тиргартену с чашкой кофе и кусочком Baumkuchen.\n\n🕐 Ежедневно, 11:00–18:00\n📍 Bartningallee 29, 10557 Berlin\n\nКондитерская Buchwald – Baumkuchen\n\n#Берлин #Десерты\n#Berlin #Baumkuchen #Konditorei\n\nКто уже пробовал Baumkuchen? Ставьте ❤️!\n\n🍑 @Теперь я живу в Берлине\n🥝 @Берлинские вкусняшки\n🍇 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","117","","https://drive.google.com/file/d/1nvfFoNZOaHkfJVeXaWgCVEgW8JtA6CMT/view","","Необычные кофейни Берлина","https://t.me/BerlinTour/281","",""],"pairs":[["Необычные кофейни Берлина","https://t.me/BerlinTour/281"]]},{"n":10,"row":["15","11.01.2027","06:10:00","🍛 Карри дома: начать проще, чем кажется\n\nКарри не обязательно должно быть острым. Попробуем приготовить мягкий вариант с нутом.\n\nНа 3–4 порции: банка нута (около 240 г без жидкости), 400 мл кокосового молока, луковица, 2 моркови, 1–2 ч. ложки карри, соль и масло.\n\nОбжарьте лук и морковь. Добавьте карри и прогрейте полминуты, чтобы раскрылся аромат специй. Влейте кокосовое молоко, добавьте нут и готовьте 15–20 минут до мягкости овощей. Подавайте с рисом.\n\nЛюбите острое карри или предпочитаете мягкий, сливочный вкус?\n\n#ДомашняяКухня #Карри\n#Curry #Kochen\n\n🍊 @Теперь я живу в Берлине\n🥦 @Берлинские вкусняшки\n🍐 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","123","","https://drive.google.com/file/d/18McJ49UuyHR9TZyORtcz0b0sygePAyAb/view","Обновить","Рецепты нашей группы","https://t.me/ne_prosto_eda","",""],"pairs":[["Рецепты нашей группы","https://t.me/ne_prosto_eda"]]},{"n":11,"row":["10","13.1.2027","6:10:00","🥕 Куда за вкусными покупками на этой неделе?\n\n🧀 Wochenmarkt am Karl-August-Platz\n13.01, среда, 08:00–13:00. Региональные продукты, сыры, европейские и турецкие деликатесы.\n📍 Weimarer Straße, 10627 Berlin.\nBerlin.de – Karl-August-Platz\n\n🥙 Wochenmarkt am Maybachufer\n15.01, пятница, 11:00–18:30. Восточный базар, уличная еда, свежие фрукты и овощи.\n📍 Maybachufer 1–16, 12047 Berlin.\nBerlin.de – Wochenmärkte Neukölln\n\n🧇 Ökomarkt am Chamissoplatz\n16.01, суббота, 09:00–15:00. Биопродукты, кофе, свежие цельнозерновые вафли и небольшие закуски.\n📍 Chamissoplatz 1, 10965 Berlin.\nBerlin.de – Chamissoplatz\n\n#Берлин #РынкиБерлина\n#Berlin #Wochenmarkt #Ökomarkt\n\nСохраняйте подборку на неделю! ❤️\n\n🍅 @Теперь я живу в Берлине\n🍋 @Берлинские вкусняшки\n🥦 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","118","","https://drive.google.com/file/d/1SjIeDK1nK55eCD5WtjHLUXOcrCmgRONN/view","","Афиша Берлина","https://myberlin.online/calendar?source=berlin","Сервисы для продуктов и доставки","https://t.me/myberlin_online/3312"],"pairs":[["Афиша Берлина","https://myberlin.online/calendar?source=berlin"],["Сервисы для продуктов и доставки","https://t.me/myberlin_online/3312"]]},{"n":12,"row":["16","15.01.2027","06:10:00","🧄 Почему в некоторых индийских кухнях не используют лук и чеснок?\n\nДля нас лук и чеснок – основа многих блюд. А в некоторых духовных традициях Индии их не добавляют в пищу, которую готовят для подношения. Это культурное и религиозное правило, а не утверждение, что эти продукты вредны.\n\nВместо них используют, например, асафетиду (хинг) – пряность с очень выразительным ароматом. Достаточно небольшой щепотки, которую прогревают в масле вместе с другими специями.\n\nИнтересно, насколько меняется знакомое блюдо, если заменить всего один ингредиент.\n\nА у вас дома есть специи, без которых вы не представляете свою кухню?\n\nОб индийских специях\n\n#Специи #КультураПитания\n#Gewürze #Esskultur\n\n🍒 @Теперь я живу в Берлине\n🥬 @Берлинские вкусняшки\n🍋 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","124","","https://drive.google.com/file/d/1K4GkUrnJfqU_DHwlEou1qC41vdDQcJKX/view","Обновить","Рецепты нашей группы","https://t.me/ne_prosto_eda","",""],"pairs":[["Рецепты нашей группы","https://t.me/ne_prosto_eda"]]},{"n":13,"row":["2","17.1.2027","6:10:00","🍫 «Холодная собака» к кофе?\n\nНе пугайтесь, так в Германии называют шоколадный десерт из слоёв печенья, который готовится без выпечки. В детстве многие из нас ели что-то очень похожее. 😉\n\nПопробовать Kalter Hund можно в кафе Saaldeck на Карл-Маркс-Аллее, рядом с U-Bahn Weberwiese. В меню кусочек стоит 3,90 €, капучино – 3,60 €. Ассортимент десертов меняется ежедневно.\n\n🕐 Ежедневно, 10:00–19:00\n📍 Karl-Marx-Allee 103A, 10243 Berlin\n\nМеню кафе · Часы работы\n\nА вы пробовали такой десерт?\n😍 – да, люблю\n👀 – теперь хочу попробовать\n\n🍇 @Берлин туристический\n🥕 @Берлинские вкусняшки\n🥦 @Теперь я живу в Берлине\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий","BerlinFood","Запланировано","110","","https://drive.google.com/file/d/1oP941qedyDlbykNEDA5U5hZ5U50xSmZb/view","","Гастрономическая карта Берлина","https://t.me/BerlinTour/258","",""],"pairs":[["Гастрономическая карта Берлина","https://t.me/BerlinTour/258"]]},{"n":14,"row":["17","18.01.2027","06:10:00","🍷 Глинтвейн после рождественских ярмарок? Почему бы и нет!\n\nПонадобятся 750 мл красного вина, апельсин, 2 палочки корицы, 4–5 гвоздик и немного сахара по вкусу.\n\nСмешайте всё в кастрюле, прогрейте на небольшом огне, не доводя до кипения, и оставьте под крышкой на 10–15 минут.\n\nДля безалкогольной версии вместо вина возьмите 500 мл яблочного и 250 мл виноградного сока. Сахар, скорее всего, уже не понадобится.\n\nГлинтвейн – это ведь не только рождественская ярмарка, но и обычный уютный зимний вечер дома.\n\nКакой выберете: классический или безалкогольный? ❤️\n\n#Глинтвейн #ЗимниеНапитки\n#Glühwein #Winter\n\n🍎 @Теперь я живу в Берлине\n🍇 @Берлинские вкусняшки\n🍊 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","125","","https://drive.google.com/file/d/1VAXmuiADu3WhecL0HMh54uJfxwIlFTpU/view","Обновить","Зимние напитки и угощения","https://t.me/myberlin_online/646","",""],"pairs":[["Зимние напитки и угощения","https://t.me/myberlin_online/646"]]},{"n":15,"row":["7","20.1.2027","6:10:00","🍫 Берлин в шоколаде – в прямом смысле слова!\n\nВ Rausch Schokoladenhaus на Жандарменмаркт можно увидеть шоколадные макеты берлинских достопримечательностей, понаблюдать за работой кондитеров и попробовать горячий шоколад с десертом.\n\nА с ноября 2026 года здесь появился Kakaosalon, где знакомят с происхождением какао и его вкусами: от какао-бобов до плитки шоколада.\n\n🕐 Какао-салон и кафе 12:00–19:00, магазин 10:00–20:00\n📍 Charlottenstraße 60, 10117 Berlin\n\nПодробнее на сайте Rausch\n\n#Берлин #Шоколад\n#Berlin #Schokolade #Gendarmenmarkt\n\nСтавьте 🍫, если любите шоколад!\n\n🍓 @Теперь я живу в Берлине\n🥝 @Берлинские вкусняшки\n🍐 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","115","","https://drive.google.com/file/d/199j4vNgX48nsjD79cTvX44MnNggs3IPM/view","","Виды Берлина","https://myberlin.online/berlin-life/views","Берлин, который пахнет кофе и хлебом","https://t.me/BerlinTour/265"],"pairs":[["Виды Берлина","https://myberlin.online/berlin-life/views"],["Берлин, который пахнет кофе и хлебом","https://t.me/BerlinTour/265"]]},{"n":16,"row":["18","22.01.2027","06:10:00","🥗 Что приготовить, если за столом люди с разными привычками?\n\nОдин не ест мясо, другой не переносит лактозу, третий не любит острое. А готовить каждому отдельный ужин совсем не хочется.\n\nЕсть простой подход: подать основное блюдо и добавки отдельно. Например, рис или запечённые овощи, рядом – курицу, нут, йогуртовый соус и острые специи. Каждый соберёт свою тарелку. При аллергии заранее уточните продукты и не допускайте контакта с аллергеном.\n\nТак можно уважить выбор гостей, не превращая кухню в ресторан с десятью меню.\n\nА у вас дома принято спрашивать гостей заранее, что они не едят?\n\n#Гостеприимство #Еда\n#Gastfreundschaft #Esskultur\n\n🥕 @Теперь я живу в Берлине\n🍉 @Берлинские вкусняшки\n🍍 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","126","","https://drive.google.com/file/d/14y5iOAPUD_yvoT2odqXCWWURTVZIHs8E/view","Обновить","Адаптация в Германии","https://myberlin.online/germany-life/adaptation-deutschland-migranten","Наше сообщество HORIZONT","https://t.me/HorizontHilfe/405"],"pairs":[["Адаптация в Германии","https://myberlin.online/germany-life/adaptation-deutschland-migranten"],["Наше сообщество HORIZONT","https://t.me/HorizontHilfe/405"]]},{"n":17,"row":["19","24.01.2027","06:10:00","🌭 Currywurst – берлинская сосиска с историей\n\nЧто может быть проще жареной сосиски, нарезанной кусочками, с томатным соусом и порошком карри? Но именно это блюдо стало одним из символов Берлина.\n\n4 сентября 1949 года Херта Хойвер впервые приготовила свой знаменитый соус в киоске в Шарлоттенбурге. Сегодня на углу Kantstraße и Kaiser-Friedrich-Straße об этом напоминает мемориальная табличка. Сегодня в Берлине существуют два классических варианта: с оболочкой (mit Darm) и без неё (ohne Darm).\n\nЗаказать её можно с булочкой или картошкой фри. Ну а спор о том, где готовят самую лучшую Currywurst, кажется, никогда не закончится. 😉\n\nА подробнее об истории Currywurst и споре между Берлином и Гамбургом читайте здесь.\n\nА где ваша любимая Currywurst в Берлине?\n\n#Берлин #НемецкаяКухня\n#Currywurst #Berlin\n\n🍅 @Теперь я живу в Берлине\n🥒 @Берлинские вкусняшки\n🍎 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","127","","https://drive.google.com/file/d/1z9T4ZhuRp8AfM_W_M60_cRB485uXiuVG/view","Обновить","Дёнер, карривурст и брецель","https://myberlin.online/food/street-food","Немецкие выражения о колбасе","https://t.me/myberlin_online/1976"],"pairs":[["Дёнер, карривурст и брецель","https://myberlin.online/food/street-food"],["Немецкие выражения о колбасе","https://t.me/myberlin_online/1976"]]},{"n":18,"row":["20","25.01.2027","06:10:00","🍚 Рис с овощами и пряностями: ароматный ужин за полчаса\n\nПонадобятся 200 г риса басмати, морковь, 100 г зелёного горошка, 1 ч. ложка кумина, соль и масло. По желанию добавьте куркуму и немного кардамона.\n\nПромойте рис. В кастрюле прогрейте специи в масле, добавьте мелко нарезанную морковь, рис и 350 мл воды. Готовьте под крышкой на слабом огне около 12–15 минут, горошек добавьте незадолго до готовности. Оставьте ещё на 5 минут под крышкой.\n\nПолучится самостоятельное блюдо или гарнир к тому, что вы любите. А в среду расскажем, где в Берлине найти хорошие индийские продукты и специи.\n\n#Рецепты #Рис\n#Reis #Gewürze\n\n🍋 @Теперь я живу в Берлине\n🥕 @Берлинские вкусняшки\n🍇 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","128","","https://drive.google.com/file/d/1pi3aNn1CzP7XzLkhoDVCEoBKE0REay3w/view","Обновить","Рецепты нашей группы","https://t.me/ne_prosto_eda","",""],"pairs":[["Рецепты нашей группы","https://t.me/ne_prosto_eda"]]},{"n":19,"row":["21","27.01.2027","06:10:00","🌶️ Индийские продукты в Берлине: две полезные остановки\n\n🍚 В понедельник мы готовили рис с пряностями. А где искать сами ингредиенты?\n\nMaedah Foods – рис басмати, чечевица, нутовая мука, специи, лепёшки и индийские сладости.\n📍 Hauptstraße 154, 10827 Berlin\n🕐 Пн–сб, 10:00–20:30.\nСайт магазина\n\nSpice Village – специи, рис, бобовые, свежие овощи и готовые индийские закуски. Есть и кафе Dosa&More.\n📍 Tempelhofer Damm 206, 12099 Berlin\n🕐 Пн–сб, лучше зайти с 10:00 до 20:00.\nСайт магазина\n\nСохраните адреса, если любите открывать новые вкусы. ❤️\n\n#Берлин #ИндийскаяКухня\n#Berlin #Gewürze\n\n🌶️ @Теперь я живу в Берлине\n🥭 @Берлинские вкусняшки\n🥥 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","129","","https://drive.google.com/file/d/1j7ttQOxWGIQMS8ViJBOSIYRjakEGLSCj/view","Обновить","Рецепты нашей группы","https://t.me/ne_prosto_eda","",""],"pairs":[["Рецепты нашей группы","https://t.me/ne_prosto_eda"]]},{"n":20,"row":["22","29.01.2027","06:10:00","🫓 Один стол для всех: традиция лангара\n\nУ сикхов существует традиция, которую называют лангаром. При храме работает общая кухня, где бесплатно угощают каждого желающего, независимо от его происхождения и веры.\n\nВолонтёры готовят простую вегетарианскую еду: лепёшки 🫓, чечевицу, овощи 🥕, иногда рисовый пудинг. Люди сидят рядом и получают одинаковую пищу.\n\nМне нравится здесь идея равенства за одним столом. Еда может быть поводом встретиться с человеком, с которым иначе мы никогда бы не познакомились.\n\nО традиции лангара\n\nА вам нравится идея таких общих трапез?\n\n#КультураПитания #Гостеприимство\n#Esskultur #Langar\n\n🥕 @Теперь я живу в Берлине\n🍋 @Берлинские вкусняшки\n🍇 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","130","","https://drive.google.com/file/d/15F59k3er_kK0VSRLHFUchbYG0IU6EOqV/view","Обновить","Наша миссия","https://myberlin.online/our-mission","",""],"pairs":[["Наша миссия","https://myberlin.online/our-mission"]]},{"n":21,"row":["23","31.01.2027","06:10:00","🍖 Eisbein: почему берлинская рулька не похожа на баварскую?\n\nЕсли в Мюнхене вы привыкли видеть рульку с хрустящей запечённой корочкой, в Берлине вас ждёт совсем другой вариант.\n\nБерлинское Eisbein обычно варят до мягкости, а подают с квашеной капустой и гороховым пюре. Очень сытное блюдо традиционной городской кухни. 🥬\n\nОткуда взялось название? В словаре Duden его связывают со старинными коньками: раньше их делали из костей животных. Есть и другая версия происхождения слова.\n\nПроисхождение слова Eisbein – Duden\n\nА вам больше нравится сочная варёная рулька или хрустящая запечённая?\n\n#Берлин #НемецкаяКухня\n#Eisbein #BerlinerKüche\n\n🥬 @Теперь я живу в Берлине\n🫛 @Берлинские вкусняшки\n🍎 @Берлин туристический\n\nКалендарь мероприятий\nwww.myBERLIN.online\nБерлин на ладони","BerlinFood","Запланировано","131","","https://drive.google.com/file/d/1rxnTSwjTLndohemuMm6vcHTxvlimFxSu/view","Обновить","Немцы без стереотипов","https://myberlin.online/germany-life/germans-stereotypes","История берлинского дёнера","https://t.me/myberlin_online/766"],"pairs":[["Немцы без стереотипов","https://myberlin.online/germany-life/germans-stereotypes"],["История берлинского дёнера","https://t.me/myberlin_online/766"]]}]
+          TZ=ZoneInfo('Europe/Berlin')
+          def sig(es): return sorted(bytes(e) for e in es or [])
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def safe_time(d): return (d-datetime.now(TZ)).total_seconds()>7200
+          def verify_row(sheet,n,expected): return (sheet.row_values(n)+['']*14)[:14]==expected
+          def positive_delete_ack(res,id):
+              u=list(getattr(res,'updates',[]) or [])
+              if getattr(res,'update',None) is not None: u.append(res.update)
+              a=[x for x in u if isinstance(x,types.UpdateDeleteScheduledMessages) and id in x.messages]
+              return len(a)==1 and not getattr(a[0],'sent_messages',None)
+          class LimitedHTTPClient(gspread.HTTPClient):
+              def __init__(self,*args,**kwargs):
+                  super().__init__(*args,**kwargs)
+                  self._last_request_at=0.0
+              def request(self,*args,**kwargs):
+                  for attempt in range(5):
+                      delay=1.6-(time.monotonic()-self._last_request_at)
+                      if delay>0: time.sleep(delay)
+                      self._last_request_at=time.monotonic()
+                      try: return super().request(*args,**kwargs)
+                      except APIError as exc:
+                          status=getattr(getattr(exc,'response',None),'status_code',None)
+                          if status!=429 or attempt==4: raise
+                          time.sleep(min(2**(attempt+1),30))
+          async def main():
+              api_id=int(os.environ['TELEGRAM_API_ID'])
+              api_hash=os.environ['TELEGRAM_API_HASH']
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
+              inlinebot=TelegramClient(StringSession(),api_id,api_hash)
+              pending=None
+              successes=[]
+              failed=[]
+              try:
+                  assert len(EXPECTED)==20 and len({r['row'][0] for r in EXPECTED})==20
+                  assert len({r['row'][6] for r in EXPECTED})==20
+                  assert all(len(rec['pairs']) in (1,2) and all(a and b and 'utm_' not in b.lower() for a,b in rec['pairs']) for rec in EXPECTED)
+                  await user.connect()
+                  user.flood_sleep_threshold=0
+                  assert await user.is_user_authorized(), 'user session unauthorized'
+                  dest=await user.get_entity('BerlinFood')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='berlinfood','wrong channel'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)), 'no rights'
+                  token,name=bot_settings()
+                  inlinebot.flood_sleep_threshold=0
+                  await inlinebot.start(bot_token=token)
+                  bot=await inlinebot.get_me()
+                  assert bot.bot and (bot.username or '').lower()==name=='myberlin_media_bot','wrong bot'
+                  bot_entity=await user.get_input_entity(name)
+                  me=await user.get_me()
+                  credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sheet=gspread.authorize(credentials,http_client=LimitedHTTPClient).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+                  assert sheet.title=='7. Berlin Food Guide'
+                  assert sheet.row_values(1)[10:14]==['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2']
+                  async def queue():
+                      res=await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert hasattr(res,'messages'),'queue unavailable'
+                      return res.messages
+                  @inlinebot.on(events.InlineQuery)
+                  async def answer(event):
+                      p=pending
+                      if p is None or event.sender_id!=me.id or event.text!=p['nonce']: return
+                      p['photo'].seek(0)
+                      result=await event.builder.photo(p['photo'],id=p['nonce'],text=p['text'],parse_mode=None,buttons=[Button.url(a,b) for a,b in p['pairs']])
+                      result.send_message.entities=list(p['entities'])
+                      await event.answer([result],cache_time=0,private=True)
+                  for rec in EXPECTED:
+                      n,row,pairs=rec['n'],rec['row'],tuple(tuple(p) for p in rec['pairs'])
+                      old_pairs=()
+                      postid=row[0]
+                      old_id=int(row[6])
+                      d=parse_schedule(row[1],row[2],TZ)
+                      new_id=None
+                      new_photo_id=None
+                      old_photo_id=None
+                      old_via_bot_id=None
+                      old_sig=None
+                      old_bytes=None
+                      send_attempted=False
+                      deletion_attempted=False
+                      try:
+                          assert row[4]=='BerlinFood' and row[5]=='Запланировано' and row[6] and tuple(tuple(row[j:j+2]) for j in (10,12) if row[j])==pairs, 'not approved scheduled source'
+                          assert len(pairs) in (1,2) and safe_time(d),'invalid buttons or date too close'
+                          assert len(row[3].encode('utf-16-le'))//2<=1024,'caption too long'
+                          assert verify_row(sheet,n,row),'sheet row changed, stop this row'
+                          async def oldmatches(q):
+                              a=[m for m in q if m.id==old_id]
+                              return len(a)==1 and a[0].date==d and a[0].message==row[3] and bool(a[0].photo) and (old_photo_id is None or a[0].photo.id==old_photo_id) and (old_sig is None or sig(a[0].entities)==old_sig) and (old_photo_id is None or a[0].via_bot_id==old_via_bot_id) and not getattr(a[0], 'reply_markup', None)
+                          def sameposts(q): return [m for m in q if m.message==row[3] and m.date==d]
+                          async def newverify(m):
+                              if m.id!=new_id or m.message!=row[3] or m.date!=d or not m.photo or m.photo.id!=new_photo_id or m.via_bot_id!=bot.id or sig(m.entities)!=old_sig or not markup_matches(m,pairs): return False
+                              b=await user.download_media(m,bytes)
+                              return isinstance(b,bytes) and digest(b)==digest(old_bytes)
+                          async def rollback_new(q):
+                              # Only own newly scheduled candidate, never normal message deletion.
+                              if not safe_time(d) or not await oldmatches(q):
+                                  print('REVIEW rollback unsafe',postid,old_id,new_id);return False
+                              matches=[m for m in sameposts(q) if m.id!=old_id and m.via_bot_id==bot.id and markup_matches(m,pairs)]
+                              if new_id is not None: matches=[m for m in matches if m.id==new_id]
+                              if not matches:
+                                  return len(sameposts(q))==1
+                              if len(matches)!=1:
+                                  print('REVIEW ambiguous new copies',postid,old_id,new_id);return False
+                              mid=matches[0].id
+                              res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                              q2=await queue()
+                              ok=positive_delete_ack(res,mid) and not any(m.id==mid for m in q2) and await oldmatches(q2) and len(sameposts(q2))==1
+                              print('ROLLBACK',postid,'new only',mid,'confirmed' if ok else 'NOT confirmed')
+                              return ok
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'original absent/changed or duplicate'
+                          old=next(m for m in q if m.id==old_id)
+                          old_photo_id=old.photo.id
+                          old_via_bot_id=old.via_bot_id
+                          entities=list(old.entities or [])
+                          old_sig=sig(entities)
+                          old_bytes=await user.download_media(old,bytes)
+                          assert isinstance(old_bytes,bytes) and old_bytes,'original photo unavailable'
+                          photo=find_photo_by_url(row[8])
+                          assert photo and photo.getvalue(),'source photo missing'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before inline query'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed'
+                          nonce='publisher-'+uuid.uuid4().hex
+                          pending={'nonce':nonce,'photo':photo,'text':row[3],'pairs':pairs,'entities':entities}
+                          try:
+                              results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=bot_entity,peer=chan,query=nonce,offset='')),timeout=60)
+                          finally:
+                              pending=None
+                          assert len(results.results)==1,'unexpected inline result count'
+                          selected=results.results[0]
+                          assert selected.id==nonce and getattr(selected,'photo',None),'inline photo missing'
+                          payload=selected.send_message
+                          assert payload.message==row[3] and sig(payload.entities)==old_sig and markup_matches(payload,pairs),'inline payload differs'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before send'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed before send'
+                          send_attempted=True
+                          response=await user(functions.messages.SendInlineBotResultRequest(peer=chan,query_id=results.query_id,id=selected.id,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=d))
+                          u=list(getattr(response,'updates',[]) or [])
+                          if getattr(response,'update',None) is not None: u.append(response.update)
+                          created=[x.message for x in u if isinstance(x,types.UpdateNewScheduledMessage)]
+                          assert len(created)==1,'new scheduled acknowledgment absent'
+                          new_id=created[0].id
+                          new_photo_id=selected.photo.id
+                          assert getattr(created[0].photo,'id',None)==new_photo_id,'scheduled photo ID differs'
+                          q=await queue(); new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]),'new photo SHA, text, date, entities, or buttons mismatch'
+                          assert await oldmatches(q) and len(sameposts(q))==2,'old changed or unexpected duplicates'
+                          assert verify_row(sheet,n,row) and safe_time(d),'row changed before original removal'
+                          q=await queue();new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and await oldmatches(q) and len(sameposts(q))==2 and safe_time(d),'last verification failed'
+                          print('VERIFIED',postid,old_id,'->',new_id,'photo SHA',digest(old_bytes),'entities',len(entities),'date',d.isoformat())
+                          deletion_attempted=True
+                          res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
+                          q=await queue()
+                          assert positive_delete_ack(res,old_id) and not any(m.id==old_id for m in q),'old deletion acknowledgment or queue mismatch'
+                          new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and len(sameposts(q))==1,'new not unique after removal'
+                          assert verify_row(sheet,n,row),'sheet row changed after Telegram verification; manual reconciliation'
+                          expected=list(row);expected[6]=str(new_id);expected[9]=''
+                          sheet.batch_update([{'range':f'G{n}','values':[[str(new_id)]]},{'range':f'J{n}','values':[['']]}],value_input_option='RAW')
+                          assert verify_row(sheet,n,expected),'table read-back mismatch'
+                          successes.append((postid,old_id,new_id))
+                          print('PASS',postid,old_id,new_id,d.isoformat(),'photo unchanged, exact entities,',len(pairs),'buttons, sheet verified, 1 scheduled')
+                      except Exception as exc:
+                          pending=None
+                          reason=str(exc) if isinstance(exc,AssertionError) else type(exc).__name__
+                          print('FAIL',postid,old_id,new_id,reason)
+                          if send_attempted and not deletion_attempted:
+                              try:
+                                  q=await queue()
+                                  if not await rollback_new(q):
+                                      print('REVIEW',postid,'new send/rollback outcome uncertain, inspect queue before retry')
+                              except Exception as re:
+                                  print('REVIEW',postid,'new rollback uncertain',type(re).__name__)
+                          if deletion_attempted:
+                              print('REVIEW',postid,'original deletion attempted; never retry automatically; inspect IDs',old_id,new_id)
+                          failed.append((postid,old_id,new_id,reason))
+                          print('STOP after unexpected issue; no additional rows mutated')
+                          break
+                      await asyncio.sleep(12)
+                  print('BATCH_RESULT',json.dumps({'success':successes,'failed':failed,'remaining':[r['row'][0] for r in EXPECTED if r['row'][0] not in {x[0] for x in successes+failed}]},ensure_ascii=False))
+                  if failed or len(successes)!=len(EXPECTED): raise RuntimeError('One or more approved rows not completed; see exact IDs, do not rerun without read-only reconciliation')
+              finally:
+                  pending=None
+                  await inlinebot.disconnect()
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
