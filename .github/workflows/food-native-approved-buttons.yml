@@ -1,0 +1,115 @@
+name: Food Guide approved native markup only
+on:
+  push:
+    branches: [food-native-approved-buttons-20261225]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-native-approved-buttons-20261225' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Audit Food Guide queue and attempt approved markup-only updates
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os,hashlib
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, Button, functions, types
+          from telethon.sessions import StringSession
+          from telethon.errors import RPCError
+          EXPECTED=json.loads("[{\"id\":\"5\",\"date\":\"28.12.2026\",\"time\":\"06:10:00\",\"msg_id\":\"113\",\"caption_head\":\"🥗 Оливье, селёдка под шубой, мимоза… И Новый год на крыше Берлина!\",\"action\":\"\",\"pairs\":[[\"Магазины в праздничные дни\",\"https://myberlin.online/shopping/open-shops-berlin\"],[\"Что такое раклет\",\"https://t.me/myberlin_online/647\"]]},{\"id\":\"6\",\"date\":\"31.12.2026\",\"time\":\"06:10:00\",\"msg_id\":\"114\",\"caption_head\":\"🥂 С наступающим 2027 годом!\",\"action\":\"\",\"pairs\":[[\"Безопасный Новый год в Берлине\",\"https://myberlin.online/berlin-life/silvester-sicherheit\"],[\"Новогодние традиции Германии\",\"https://t.me/myberlin_online/662\"]]},{\"id\":\"11\",\"date\":\"01.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"119\",\"caption_head\":\"🍽 Новый год – повод взглянуть на еду немного иначе\",\"action\":\"Обновить\",\"pairs\":[[\"Бесплатные магазины Берлина\",\"https://myberlin.online/shopping/tauschladen-shops-berlin\"],[\"Продукты со скидкой\",\"https://t.me/myberlin_online/3313\"]]},{\"id\":\"12\",\"date\":\"03.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"120\",\"caption_head\":\"🍩 Почему в Берлине пончик называется Pfannkuchen?\",\"action\":\"Обновить\",\"pairs\":[[\"Берлинская уличная еда\",\"https://myberlin.online/food/street-food\"],[\"История немецкого брецеля\",\"https://t.me/myberlin_online/975\"]]},{\"id\":\"13\",\"date\":\"04.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"121\",\"caption_head\":\"🥣 Чечевичный суп для холодного понедельника\",\"action\":\"Обновить\",\"pairs\":[[\"Выгодные покупки продуктов\",\"https://myberlin.online/shopping/aktion-sonderangebotopen-discount-berlin\"],[\"Супы и рецепты\",\"https://t.me/ne_prosto_eda\"]]},{\"id\":\"8\",\"date\":\"6.1.2027\",\"time\":\"6:10:00\",\"msg_id\":\"116\",\"caption_head\":\"🥬 Три фермерских рынка на ближайшие дни\",\"action\":\"\",\"pairs\":[[\"Покупки в Берлине\",\"https://myberlin.online/shopping\"],[\"Карта кафе и ресторанов\",\"https://t.me/myberlin_online/3087\"]]},{\"id\":\"14\",\"date\":\"08.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"122\",\"caption_head\":\"🍚 Еда как знак благодарности: что такое прасад?\",\"action\":\"Обновить\",\"pairs\":[[\"Индийские легенды и традиции\",\"https://t.me/myberlin_online/3297\"]]},{\"id\":\"9\",\"date\":\"10.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"117\",\"caption_head\":\"🍰 Пирог с годовыми кольцами в берлинской кондитерской\",\"action\":\"\",\"pairs\":[[\"Необычные кофейни Берлина\",\"https://t.me/BerlinTour/281\"]]},{\"id\":\"15\",\"date\":\"11.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"123\",\"caption_head\":\"🍛 Карри дома: начать проще, чем кажется\",\"action\":\"Обновить\",\"pairs\":[[\"Рецепты нашей группы\",\"https://t.me/ne_prosto_eda\"]]},{\"id\":\"10\",\"date\":\"13.1.2027\",\"time\":\"6:10:00\",\"msg_id\":\"118\",\"caption_head\":\"🥕 Куда за вкусными покупками на этой неделе?\",\"action\":\"\",\"pairs\":[[\"Афиша Берлина\",\"https://myberlin.online/calendar?source=berlin\"],[\"Сервисы для продуктов и доставки\",\"https://t.me/myberlin_online/3312\"]]},{\"id\":\"16\",\"date\":\"15.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"124\",\"caption_head\":\"🧄 Почему в некоторых индийских кухнях не используют лук и чеснок?\",\"action\":\"Обновить\",\"pairs\":[[\"Рецепты нашей группы\",\"https://t.me/ne_prosto_eda\"]]},{\"id\":\"2\",\"date\":\"17.1.2027\",\"time\":\"6:10:00\",\"msg_id\":\"110\",\"caption_head\":\"🍫 «Холодная собака» к кофе?\",\"action\":\"\",\"pairs\":[[\"Гастрономическая карта Берлина\",\"https://t.me/BerlinTour/258\"]]},{\"id\":\"17\",\"date\":\"18.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"125\",\"caption_head\":\"🍷 Глинтвейн после рождественских ярмарок? Почему бы и нет!\",\"action\":\"Обновить\",\"pairs\":[[\"Зимние напитки и угощения\",\"https://t.me/myberlin_online/646\"]]},{\"id\":\"7\",\"date\":\"20.1.2027\",\"time\":\"6:10:00\",\"msg_id\":\"115\",\"caption_head\":\"🍫 Берлин в шоколаде – в прямом смысле слова!\",\"action\":\"\",\"pairs\":[[\"Виды Берлина\",\"https://myberlin.online/berlin-life/views\"],[\"Берлин, который пахнет кофе и хлебом\",\"https://t.me/BerlinTour/265\"]]},{\"id\":\"18\",\"date\":\"22.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"126\",\"caption_head\":\"🥗 Что приготовить, если за столом люди с разными привычками?\",\"action\":\"Обновить\",\"pairs\":[[\"Адаптация в Германии\",\"https://myberlin.online/germany-life/adaptation-deutschland-migranten\"],[\"Наше сообщество HORIZONT\",\"https://t.me/HorizontHilfe/405\"]]},{\"id\":\"19\",\"date\":\"24.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"127\",\"caption_head\":\"🌭 Currywurst – берлинская сосиска с историей\",\"action\":\"Обновить\",\"pairs\":[[\"Дёнер, карривурст и брецель\",\"https://myberlin.online/food/street-food\"],[\"Немецкие выражения о колбасе\",\"https://t.me/myberlin_online/1976\"]]},{\"id\":\"20\",\"date\":\"25.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"128\",\"caption_head\":\"🍚 Рис с овощами и пряностями: ароматный ужин за полчаса\",\"action\":\"Обновить\",\"pairs\":[[\"Рецепты нашей группы\",\"https://t.me/ne_prosto_eda\"]]},{\"id\":\"21\",\"date\":\"27.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"129\",\"caption_head\":\"🌶️ Индийские продукты в Берлине: две полезные остановки\",\"action\":\"Обновить\",\"pairs\":[[\"Рецепты нашей группы\",\"https://t.me/ne_prosto_eda\"]]},{\"id\":\"22\",\"date\":\"29.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"130\",\"caption_head\":\"🫓 Один стол для всех: традиция лангара\",\"action\":\"Обновить\",\"pairs\":[[\"Наша миссия\",\"https://myberlin.online/our-mission\"]]},{\"id\":\"23\",\"date\":\"31.01.2027\",\"time\":\"06:10:00\",\"msg_id\":\"131\",\"caption_head\":\"🍖 Eisbein: почему берлинская рулька не похожа на баварскую?\",\"action\":\"Обновить\",\"pairs\":[[\"Немцы без стереотипов\",\"https://myberlin.online/germany-life/germans-stereotypes\"],[\"История берлинского дёнера\",\"https://t.me/myberlin_online/766\"]]}]")
+          ZONE=ZoneInfo('Europe/Berlin')
+          def pairs(msg):
+              result=[]
+              for row in getattr(getattr(msg,'reply_markup',None),'rows',[]) or []:
+                  for b in getattr(row,'buttons',[]) or []:
+                      result.append([getattr(b,'text',None),getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)])
+              return result
+          def signature(msg):
+              return (msg.id,msg.date,msg.message,tuple(bytes(e) for e in msg.entities or []),getattr(getattr(msg,'photo',None),'id',None),getattr(msg,'via_bot_id',None))
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          async def main():
+              client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await client.connect()
+                  client.flood_sleep_threshold=0
+                  assert await client.is_user_authorized()
+                  c=await client.get_entity('BerlinFood')
+                  assert isinstance(c,types.Channel) and c.username.lower()=='berlinfood'
+                  chan=await client.get_input_entity(c)
+                  creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sh=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+                  assert sh.title=='7. Berlin Food Guide'
+                  def row(e):
+                      found=[(i,r+['']*(14-len(r))) for i,r in enumerate(sh.get_all_values(),start=1) if r and r[0]==e['id']]
+                      assert len(found)==1
+                      n,r=found[0]
+                      assert r[1]==e['date'] and r[2]==e['time'] and r[4]=='BerlinFood' and r[5]=='Запланировано' and r[6]==e['msg_id'] and r[3].splitlines()[0]==e['caption_head'] and r[9]==e['action']
+                      p=[r[10:12]]+([r[12:14]] if r[12] else [])
+                      assert p==e['pairs']
+                      return n,r
+                  async def queue():return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  q=await queue(); prepared=[]
+                  for e in EXPECTED:
+                      n,r=row(e)
+                      when=datetime.strptime(e['date']+' '+e['time'],'%d.%m.%Y %H:%M:%S').replace(tzinfo=ZONE)
+                      matches=[m for m in q if m.id==int(e['msg_id'])]
+                      if len(matches)!=1:
+                          print('BLOCKED',e['id'],'scheduled ID absent');continue
+                      m=matches[0]
+                      if m.date!=when or m.message.splitlines()[0]!=e['caption_head'] or not m.photo or len([a for a in q if a.message==m.message and a.date==m.date])!=1:
+                          print('BLOCKED',e['id'],'identity mismatch');continue
+                      print('AUDIT',e['id'],m.id,'buttons=',len(pairs(m)),'approved_buttons_match=',pairs(m)==e['pairs'],'caption_matches_sheet=',m.message==r[3])
+                      prepared.append((e,n,r,m))
+                  unsupported=False
+                  for e,n,r,m in prepared:
+                      if pairs(m)==e['pairs']:
+                          if e['action']=='Обновить' and row(e)==(n,r):
+                              sh.update_acell('J'+str(n),'')
+                              assert not sh.acell('J'+str(n)).value
+                          print('ALREADY_CORRECT',e['id'],m.id)
+                          continue
+                      if unsupported:continue
+                      if (m.date-datetime.now(ZONE)).total_seconds()<7200:
+                          print('BLOCKED',e['id'],'too close');continue
+                      original=signature(m); old_pairs=pairs(m); original_sha=sha(await client.download_media(m,bytes))
+                      assert row(e)==(n,r)
+                      markup=client.build_reply_markup([Button.url(a,b) for a,b in e['pairs']])
+                      try:
+                          await client(functions.messages.EditMessageRequest(peer=chan,id=m.id,schedule_date=m.date,reply_markup=markup))
+                      except RPCError as ex:
+                          print('DIRECT_RPC',type(ex).__name__)
+                      after=await queue();matches=[a for a in after if a.id==m.id]
+                      assert len(matches)==1
+                      a=matches[0]
+                      assert signature(a)==original and sha(await client.download_media(a,bytes))==original_sha and len([b for b in after if b.message==a.message and b.date==a.date])==1
+                      if pairs(a)==e['pairs']:
+                          if e['action']=='Обновить' and row(e)==(n,r):
+                              sh.update_acell('J'+str(n),'')
+                              assert not sh.acell('J'+str(n)).value
+                          print('NATIVE_SUCCESS',e['id'],m.id)
+                      elif pairs(a)==old_pairs:
+                          print('NATIVE_UNSUPPORTED',e['id'],m.id,'original unchanged; no delete or replacement attempted')
+                          unsupported=True
+                      else:
+                          raise RuntimeError('Unexpected markup; review')
+                  print('AUDIT_FINISHED',len(prepared), 'of',len(EXPECTED),'native_unsupported=',unsupported)
+              finally:
+                  await client.disconnect()
+          asyncio.run(main())
+          PY
