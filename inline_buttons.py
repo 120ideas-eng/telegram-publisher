@@ -88,6 +88,8 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
             raise RuntimeError('Inline photo result missing')
         payload=selected.send_message
         if payload.message!=content or entity_signature(payload.entities)!=entity_signature(entities) or not markup_matches(payload,pairs):
+            print('INLINE MISMATCH: text=',payload.message==content,'entity=',entity_signature(payload.entities)==entity_signature(entities),'markup=',markup_matches(payload,pairs))
+            print('EXPECTED ENTITIES',entity_signature(entities)); print('ACTUAL ENTITIES',entity_signature(payload.entities))
             raise RuntimeError('Inline content differs before send')
         if not validate():
             raise RuntimeError('Row/format/time changed before inline send')
