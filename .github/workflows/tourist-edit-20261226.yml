@@ -107,8 +107,9 @@ jobs:
                   for p in P:
                       n=p['n'];row=(sh.row_values(n)+['']*14)[:14];m=next(x for x in q if x.id==p['old_id'])
                       assert row[0]==p['rid'] and row[3]==p['old'] and row[5]=='Запланировано' and row[6]==str(p['old_id']) and row[8]==p['cover']
-                      assert m.date==parse_schedule(p['date'],p['time'],TZ) and m.message==p['old'] and m.photo and markup(m,p)
-                      t,es=rewrite(m,p); f=footer(t,es)
+                      print('CHECK',p['rid'],m.date.isoformat(),parse_schedule(p['date'],p['time'],TZ).isoformat(),m.message==p['old'],bool(m.photo),markup(m,p),btn(m),p['pairs'],flush=True)
+                      assert m.date==parse_schedule(row[1],row[2],TZ) and m.message==p['old'] and m.photo and markup(m,p)
+                      t,es=rewrite(m,p); f=footer(t,es);print('FOOTER',p['rid'],f,flush=True)
                       for i,ch in enumerate(['berlintour','horizonthilfe','myberlin_online']):
                           u=urlsplit(f[i]);parts=u.path.strip('/').split('/')
                           assert u.hostname=='t.me' and parts[0].lower()==ch and len(parts)==2 and parts[1].isdigit(), 'incorrect channel footer'
