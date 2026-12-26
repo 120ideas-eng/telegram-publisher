@@ -1,4 +1,4 @@
-name: HORIZONT verified random blog article links
+name: HORIZONT edit registration in place only
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -15,70 +15,74 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt Pillow
-      - name: Set two full-width rows in this isolated job only
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('inline_buttons.py')
-          s=p.read_text()
-          a=s.index('    if len(rows) != 1:')
-          b=s.index('    for btn,',a)
-          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
-                  return False
-              buttons = [row.buttons[0] for row in rows]
-          '''+s[b:]
-          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
-          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
-          p.write_text(s)
-          PY
-          python3 -m py_compile inline_buttons.py
-      - name: Fix and verify only mapped scheduled HORIZONT posts
+      - name: Edit verified scheduled captions in place only
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
-          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
-          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
         run: |
           python3 - <<'PY'
-          import asyncio,json,os,copy,re,difflib,io
+          import asyncio,json,os,copy,re
           from datetime import datetime
           from zoneinfo import ZoneInfo
           import gspread
           from google.oauth2.service_account import Credentials
           from telethon import TelegramClient,functions,types
           from telethon.sessions import StringSession
-          from inline_buttons import send_inline_photo,markup_matches,bot_settings,url_sig
-          from photo_drive import find_photo_by_url
-          EXPECTED=json.loads("[[7,[\"14\",\"08.01.2027\",\"05:30:00\",\"💬 РАЗГОВОРЫ О ВАЖНОМ\\n\\nИногда хочется просто поговорить. О жизни, о том, что радует или тревожит, о книгах, отношениях и обо всём на свете.\\n\\nВ новом году HORIZONT приглашает на пять встреч, где можно быть собой, делиться мыслями и не бояться осуждения. Не обязательно соглашаться друг с другом. Важно слышать и уважать друг друга.\\n\\nБудем общаться за общим столом и угощаться вкусными вегетарианскими блюдами, приготовленными с заботой о здоровье и уважением к жизни животных.\\n\\n📅 Пятница, 29 января 2027\\n📅 Пятница, 12 февраля 2027\\n📅 Пятница, 26 февраля 2027\\n📅 Пятница, 12 марта 2027\\n📅 Пятница, 26 марта 2027\\n\\n🕐 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\nТемы встреч объявим отдельно. Приходите! ❤️\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"312\",\"\",\"https://drive.google.com/file/d/1QK0cJw56SClKP3bd0jn-6iDo-oJNSb29/view\",\"\",\"Записаться на первую встречу\",\"https://myberlin.online/?event=H-20270129-0056\",\"Наша миссия\",\"https://myberlin.online/our-mission\"]],[8,[\"2\",\"12.1.2027\",\"5:30:00\",\"🤝 Не знаете, с чего начать знакомство с HORIZONT?\\n\\nУ нас не нужно быть членом организации или уже кого-то знать, чтобы впервые прийти на открытую встречу.\\n\\nВыбирайте то, что вам интересно: лекции о жизни в Германии, психологические встречи, прогулки по Берлину, творческие занятия для взрослых и детей.\\n\\nОдни приходят за новыми знаниями, другие – чтобы познакомиться с людьми, третьи – просто провести время в хорошей компании.\\n\\nВ нашем календаре можно посмотреть программу ближайших мероприятий и зарегистрироваться.\\n\\n📅 Календарь мероприятий HORIZONT\\n\\nПриглашайте друзей, делитесь календарём и приходите знакомиться! ❤️\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"309\",\"\",\"https://drive.google.com/file/d/1v4-S9SkejotSzHNOMK0bxt5u30WiIgSH/view\",\"\",\"Не только дома и на работе\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/2674\"]],[9,[\"9\",\"15.01.2027\",\"05:30:00\",\"🌿 Олег Гадецкий в Берлине: «Внутренняя опора»\\n\\nКак не потерять себя, когда жизнь постоянно меняется? Как услышать собственные желания, принимать решения и при этом сохранять хорошие отношения с близкими?\\n\\n23 и 24 января приглашаем на двухдневный тренинг Олега Гадецкого. Будем говорить о взаимоотношениях и самореализации, работать с личными запросами и пробовать практические инструменты ценностно-ориентированной психологии.\\n\\n📅 Суббота, 23 января, 15:00–20:00\\n📅 Воскресенье, 24 января, 10:00–19:00\\n📍 VKU Forum Berlin, Invalidenstraße 91, 10115 Berlin\\n\\nУчастие платное. Тренинг на русском языке.\\n\\nПрограмма и регистрация\\nВопросы – Дмитрий\\nПодробнее на сайте\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"305\",\"\",\"https://drive.google.com/file/d/1c373w6C7_HkU8ARTEH_YUGvrQmv3dfSF/view\",\"\",\"Есть чем заняться!\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/3038\"]],[2,[\"1\",\"29.12.2026\",\"5:30:00\",\"🥂 Встречаем 2027 год на крыше в центре Берлина!\\n\\nHORIZONT и соседское сообщество «На районі» приглашают вас на новогоднюю вечеринку для всей семьи.\\n\\nКакой же Новый год без оливье, селёдки под шубой и мимозы? На нашем праздничном столе будут любимые новогодние салаты и другие угощения.\\n\\nБудем танцевать, играть, общаться, любоваться ночным Берлином с высоты и вместе встречать 2027 год!\\n\\nПриходите с детьми, друзьями или самостоятельно. Давайте проведём эту ночь вместе! ❤️\\n\\n📅 31.12.2026, четверг\\n🕐 22:00–02:00\\n📍 Spandauer Straße 2, 10178 Berlin\\n\\n💬 Регистрация и вопросы – Яна\\n🔗 Подробнее на сайте\\n\\nПри финансовой поддержке Stadtteilkasse Alexanderplatz.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"308\",\"\",\"https://drive.google.com/file/d/1b5FjitfKLqGrme-fE3zstnr23zm62RMk/view\",\"\",\"Есть повод встретиться!\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/2411\"]],[3,[\"13\",\"30.12.2026\",\"15:00:00\",\"🌸 Приглашаем познакомиться с китайской метафизикой!\\n\\nВступительная лекция школы восточных учений Enoya\\n\\nВместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.\\n\\nВ программе:\\n• Фен-шуй и организация пространства\\n• Ба-цзы и анализ жизненных потенциалов\\n• Китайские прогнозы и коррекция\\n• Основные школы и направления восточных учений\\n\\nЭто возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.\\n\\nТакже обсудим расписание будущих занятий и сформируем учебную группу.\\n\\n📅 10.01.2027, воскресенье\\n⏰ 16:00–18:00\\n📍 Raum für Beteiligung, Dominicusstraße 11, 10823 Berlin (Schöneberg)\\n💶 Участие бесплатное в рамках проекта HORIZONT\\n\\n📝 Регистрация в личных сообщениях у Софии: @Tiantan13\\n🔗 Подробнее на сайте\\n\\nБудем рады встрече! 🌸\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"300\",\"\",\"https://drive.google.com/file/d/1N8WJEvjSG70VrE_jsw56DQavBexa1J-R/view\",\"\",\"Время узнать что-то новое\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/2397\"]],[4,[\"6\",\"01.01.2027\",\"05:30:00\",\"🎉 С Новым, 2027 годом!\\n\\nПусть этот год принесёт вам и вашим близким здоровье, мир, радость и как можно больше хороших новостей.\\n\\nЖелаем, чтобы в Берлине у каждого из нас были люди, с которыми можно разделить и маленькие радости, и большие события.\\n\\nА мы постараемся, чтобы в новом году у нас было ещё больше поводов встретиться: вместе учиться, гулять, творить, знакомиться и просто хорошо проводить время.\\n\\nДо новых встреч в 2027 году! ❤️\\n\\nВаша команда HORIZONT\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"310\",\"\",\"https://drive.google.com/file/d/1O2-CqzL39A2vNWKeAEoMqGFILG2nW-EO/view\",\"\",\"Добавим красок в будни!\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/3192\"]],[5,[\"7\",\"1.1.2027\",\"18:00:00\",\"🌿 Ресурсні недільні зустрічі «Жити це життя»\\n\\nЗапрошуємо жінок розпочати новий рік із турботи про себе.\\n\\nНа зустрічі з психологом у теплій, дружній атмосфері без поспіху підіб’ємо підсумки минулого року, поговоримо про плани на 2027-й, адаптацію після переїзду й те, що допомагає відновлювати сили.\\n\\nА ще спробуємо прості творчі практики.\\n\\n📅 03.01.2027, неділя\\n🕐 10:00\\n📍 Moabit, 10559 Berlin\\n🎟 Безкоштовно\\n\\n💬 Реєстрація та запитання – Тетяна\\n🔗 Докладніше на сайті\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Можливості • Ідеї\\n\\nБерлін на долоні\\nwww.myBERLIN.online\\nКалендар заходів\",\"HorizontHilfe\",\"Запланировано\",\"311\",\"\",\"https://drive.google.com/file/d/1y4L3oTABOdBkjv-i-sab12qejQoCqWxE/view\",\"\",\"Время для себя и новых знакомств\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/3240\"]],[6,[\"12\",\"04.01.2027\",\"05:30:00\",\"🌸 Приглашаем познакомиться с китайской метафизикой!\\n\\nВступительная лекция школы восточных учений Enoya\\n\\nВместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.\\n\\nВ программе:\\n• Фен-шуй и организация пространства\\n• Ба-цзы и анализ жизненных потенциалов\\n• Китайские прогнозы и коррекция\\n• Основные школы и направления восточных учений\\n\\nЭто возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.\\n\\nТакже обсудим расписание будущих занятий и сформируем учебную группу.\\n\\n📅 10.01.2027, воскресенье\\n⏰ 16:00–18:00\\n📍 Raum für Beteiligung, Dominicusstraße 11, 10823 Berlin (Schöneberg)\\n💶 Участие бесплатное в рамках проекта HORIZONT\\n\\n📝 Регистрация в личных сообщениях у Софии: @Tiantan13\\n🔗 Подробнее на сайте\\n\\nБудем рады встрече! 🌸\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"303\",\"\",\"https://drive.google.com/file/d/1N8WJEvjSG70VrE_jsw56DQavBexa1J-R/view\",\"\",\"А что у нас интересного?\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/3029\"]],[10,[\"10\",\"19.01.2027\",\"05:30:00\",\"💻 В 2027 году продолжаем цифровые занятия!\\n\\nВ прошлом году мы впервые провели серию бесплатных занятий в рамках проекта Ich digital. Вместе разбирались со смартфонами, Telegram, ChatGPT и другими цифровыми инструментами. Всего наши занятия посетили 107 раз.\\n\\nТакой интерес убедил нас, что этим направлением стоит заниматься и дальше. Сейчас мы думаем над программой на 2027 год: хочется выбрать именно те темы, которые помогут вам в повседневной жизни.\\n\\nЧто было бы интереснее – научиться пользоваться искусственным интеллектом, лучше разобраться в Telegram или узнать, как защитить свои данные в интернете?\\n\\nСтавьте сердечко, если вы хотели бы продолжить занятия вместе с нами. ❤️ Как только определимся с программой, опубликуем даты в календаре мероприятий.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"306\",\"\",\"https://drive.google.com/file/d/1zBdnr2jBvfYPKZRkVVvxCzbWOsgs6Onb/view\",\"\",\"Открываем новые возможности\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/2597\"]],[11,[\"11\",\"26.01.2027\",\"05:30:00\",\"🤝 А что, если не только приходить на наши мероприятия, но и помогать их создавать?\\n\\nЗа каждой нашей встречей стоит работа людей: найти помещение, придумать программу, подготовить материалы, встретить гостей и сделать фотографии.\\n\\nДля этого необязательно становиться членом HORIZONT или выделять несколько часов каждую неделю. Можно помочь с одним мероприятием, поделиться своими знаниями на мастер-классе или взять на себя небольшую организационную задачу.\\n\\nНам интересно познакомиться с людьми, которые хотят участвовать в жизни Берлина не только как зрители.\\n\\nЕсть идея или желание попробовать себя в нашей команде? Напишите нам на horizont.hilfe@gmail.com. ❤️\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"307\",\"\",\"https://drive.google.com/file/d/13xFS7HnE5TZQ5eBkocwxxNRva7fl0bAo/view\",\"Обновить\",\"Планы на ближайшие дни\",\"https://myberlin.online/calendar\",\"Берлин глазами своих\",\"https://t.me/myberlin_online/2403\"]],[12,[\"15\",\"27.01.2027\",\"05:30:00\",\"Приходите в эту пятницу поговорить о том, что волнует именно вас. Не нужны готовые ответы и не обязательно соглашаться с чужим мнением. Важно просто слышать друг друга.\\n\\nБудем общаться и угощаться вегетарианскими блюдами.\\n\\n📅 Пятница, 29 января 2027, 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"313\",\"\",\"https://drive.google.com/file/d/1b_DsTLpnVDM2CDkrakDDs6hbmIo_QQV0/view\",\"\",\"Записаться на встречу\",\"https://myberlin.online/?event=H-20270129-0056\",\"Как стать частью нового общества\",\"https://myberlin.online/germany-life/adaptation-deutschland-migranten\"]],[13,[\"16\",\"10.02.2027\",\"05:30:00\",\"А когда вы в последний раз говорили с кем-то без спешки? Приходите с мыслями, вопросами или просто желанием побыть среди людей. Можно и помолчать.\\n\\nБудем общаться и угощаться вегетарианскими блюдами.\\n\\n📅 Пятница, 12 февраля 2027, 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"314\",\"\",\"https://drive.google.com/file/d/1kxWJfLMPGYsaKLclFJCPlASx33tLeP6r/view\",\"\",\"Записаться на встречу\",\"https://myberlin.online/?event=H-20270212-0057\",\"Где гулять и встречаться в Берлине\",\"https://myberlin.online/berlin-life/berlin-parks-sady\"]],[14,[\"17\",\"24.02.2027\",\"05:30:00\",\"У каждого из нас есть что-то важное, о чём хочется поговорить. Можно прийти впервые, даже если вы здесь ещё никого не знаете. За нашим столом есть место для разных взглядов.\\n\\nБудем общаться и угощаться вегетарианскими блюдами.\\n\\n📅 Пятница, 26 февраля 2027, 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"315\",\"\",\"https://drive.google.com/file/d/1T8E8CvN__25NZ9Z5WLNbubE_kAjMlhz9/view\",\"\",\"Записаться на встречу\",\"https://myberlin.online/?event=H-20270226-0058\",\"Немцы без стереотипов\",\"https://myberlin.online/germany-life/germans-stereotypes\"]],[15,[\"18\",\"10.03.2027\",\"05:30:00\",\"Иногда самый хороший пятничный план – встретиться и просто поговорить. Обсудим то, что близко нам самим, без оценок и попыток друг друга переубедить.\\n\\nБудем общаться и угощаться вегетарианскими блюдами.\\n\\n📅 Пятница, 12 марта 2027, 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"316\",\"\",\"https://drive.google.com/file/d/1GEsnr7TNy-nGuVDqWK51LPA7u7j4SUde/view\",\"\",\"Записаться на встречу\",\"https://myberlin.online/?event=H-20270312-0059\",\"Еда, которой делятся\",\"https://myberlin.online/food/foodsharing\"]],[16,[\"19\",\"24.03.2027\",\"05:30:00\",\"Заключительная встреча нашего зимне-весеннего цикла уже в пятницу. Не нужно было приходить на предыдущие встречи, чтобы присоединиться сейчас. Будем рады познакомиться!\\n\\nБудем общаться и угощаться вегетарианскими блюдами.\\n\\n📅 Пятница, 26 марта 2027, 17:00–20:00\\n📍 Begegnungsstätte, Spandauer Straße 2, Berlin-Mitte\\n🎟 Участие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🌍 Integrationsplattform HORIZONT e.V.\\nЛюди • Возможности • Идеи\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"HorizontHilfe\",\"Запланировано\",\"317\",\"\",\"https://drive.google.com/file/d/1ZcVh_A99BC8goD_9bqd5gZtRtCdTGbZH/view\",\"\",\"Записаться на встречу\",\"https://myberlin.online/?event=H-20270326-0060\",\"Посмотреть на город вместе\",\"https://myberlin.online/berlin-life/views\"]],[21,[\"20\",\"27.12.2026\",\"05:30:00\",\"🤝 А что, если начать с простого знакомства?\\n\\nВ Берлине можно годами жить в одном районе и почти не знать своих соседей. А иногда достаточно одной встречи, чтобы найти человека, с которым хочется пройтись по городу, выпить кофе или обсудить интересную книгу.\\n\\nВ HORIZONT мы собираем очень разных людей. У каждого своя история, свой характер и опыт. И именно это делает наши встречи интересными.\\n\\nЕсли вы недавно в Берлине или просто хотите расширить круг общения, приходите знакомиться с нами. ❤️\\n\\n#Берлин #Знакомства #HORIZONT\\n#Berlin #Nachbarschaft\",\"HorizontHilfe\",\"Запланировано\",\"321\",\"\",\"https://drive.google.com/file/d/1Lf29WLzn7JUql2ASwSV6wJSJw7jCuMZm/view\",\"\",\"Наши мероприятия\",\"https://myberlin.online/calendar\",\"Теперь я живу в Берлине\",\"https://t.me/myberlin_online\"]],[22,[\"21\",\"31.12.2026\",\"05:30:00\",\"❤️ Наш первый год вместе\\n\\nВ этом году мы создали HORIZONT. А ещё мы гуляли по Берлину, учились пользоваться цифровыми инструментами, встречались с детьми и родителями, готовили, разговаривали и знакомились друг с другом.\\n\\nСамое ценное в этом году – люди, которые приходили, помогали, делились знаниями и своими идеями. Спасибо каждому из вас!\\n\\nНам есть что вспомнить. А ещё больше – что сделать вместе в новом году.\\n\\n❤️ – если вы были с нами в этом году\\n\\n#Берлин #HORIZONT #ИтогиГода\\n#Berlin #Vereinsleben\",\"HorizontHilfe\",\"Запланировано\",\"322\",\"\",\"https://drive.google.com/file/d/1gBgZkV_OCaQrxV_8CH3BvElGR5m3Iu2w/view\",\"\",\"О нашей организации\",\"https://myberlin.online/ourpage\",\"Наши мероприятия\",\"https://myberlin.online/calendar\"]],[23,[\"22\",\"07.01.2027\",\"05:30:00\",\"💡 Чему можно научиться вместе с HORIZONT?\\n\\nНе все полезные знания получают за школьной партой. Иногда человеку нужен всего один вечер, чтобы разобраться, как пользоваться новым приложением, найти нужную информацию или понять, куда обратиться со своим вопросом.\\n\\nВ этом году мы хотим продолжать наши образовательные встречи: цифровая грамотность, жизнь в Германии, знакомство с городом, права и возможности.\\n\\nСледите за календарём. Возможно, именно там появится тема, которую вы давно хотели обсудить.\\n\\n#Берлин #Образование #HORIZONT\\n#Berlin #Bildung\",\"HorizontHilfe\",\"Запланировано\",\"326\",\"\",\"https://drive.google.com/file/d/1_4pcN-lx9o2F0cz6sBqD5Gm35RVhxXq3/view\",\"\",\"Наши мероприятия\",\"https://myberlin.online/calendar\",\"О нашей организации\",\"https://myberlin.online/ourpage\"]]]")
           TZ=ZoneInfo('Europe/Berlin')
-          SIG='🌍 Integrationsplattform HORIZONT e.V.'
-          SLOGAN='Люди • Возможности • Идеи'
-          FOLDER='https://t.me/addlist/4sQ3tP6F_5pkNDUy'
-          CAL='https://myberlin.online/calendar'
-          ART='https://myberlin.online/germany-life/adaptation-deutschland-migranten'
-          EVENTS=dict(zip(['29 января 2027','12 февраля 2027','26 февраля 2027','12 марта 2027','26 марта 2027'],['H-20270129-0056','H-20270212-0057','H-20270226-0058','H-20270312-0059','H-20270326-0060']))
-          CTAS={'1':'❤️ – придём!','2':'❤️ – хочу познакомиться!','6':'❤️ – до встречи в новом году!','7':'❤️ – хочу приєднатися!','9':'Ставьте сердечко, если придёте! ❤️','11':'❤️ – хочу быть частью команды!','14':'❤️ – планирую прийти!','15':'❤️ – планирую прийти!','16':'❤️ – планирую прийти!','17':'❤️ – планирую прийти!','18':'❤️ – планирую прийти!','19':'❤️ – планирую прийти!','20':'❤️ – хочу познакомиться!','22':'❤️ – хочу учиться вместе с вами!'}
           UNITS=lambda s:len(s.encode('utf-16-le'))//2
           def sig(es):
-              return sorted([(type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl')])
-          def entity_slice(t,e):
-              return t.encode('utf-16-le')[e.offset*2:(e.offset+e.length)*2].decode('utf-16-le')
-          VERIFIED_URLS=json.loads("[\"https://myberlin.online/berlin-life/gardens\",\"https://myberlin.online/food/street-food\",\"https://myberlin.online/kinder/kindergeld\",\"https://myberlin.online/geld/dopolnitelnoe-strakhovanie-v-germanii\",\"https://myberlin.online/geld/abofalle-berlin-internet-podpiski\",\"https://myberlin.online/kinder/studienkolleg-ukraine\",\"https://myberlin.online/berlin-life/kuehle-raeume\",\"https://myberlin.online/geld/sozialrecht\",\"https://myberlin.online/kinder/berlinpass-dlya-detei-bildung-und-teilhabe\",\"https://myberlin.online/be-connected/geschwindigkeit-pruefen\",\"https://myberlin.online/food/infektionsschutzbelehrung\",\"https://myberlin.online/bildung/jobcenter-weiterbildung-perepodgotovka\",\"https://myberlin.online/geld/kak-bystro-i-nezakonno-zarabotat\",\"https://myberlin.online/medicine/medizinische-versicherung-in-deutschland-shtrafy\",\"https://myberlin.online/geld/aufbewahrungsfristen-dokumente\",\"https://myberlin.online/medicine/zahnzusatzversicherung-stomatologicheskaya-strakhovka\",\"https://myberlin.online/medicine/medicinskaya-strakhovka-nimechchyna\",\"https://myberlin.online/geld/nalogi-v-germanii-chto-mozhno-spisat\"]")
-          assert len(VERIFIED_URLS)==len(EXPECTED) and len(set(VERIFIED_URLS))==len(EXPECTED)
-          def rewrite(old,rid):
-              new=old.message
-              label='www.myBERLIN.online'
-              at=new.rfind(label);assert at>=0
-              a=UNITS(new[:at]);n=UNITS(label)
-              es=[copy.copy(e) for e in old.entities or [] if not (isinstance(e,(types.MessageEntityTextUrl,types.MessageEntityUrl)) and e.offset<a+n and a<e.offset+e.length)]
-              es.append(types.MessageEntityTextUrl(offset=a,length=n,url=ARTICLES[str(rid)]))
+              return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl'))
+          ROWS={2:'1',3:'13',5:'7',6:'12',7:'14',9:'9',12:'15',13:'16',14:'17',15:'18',16:'19'}
+          CONTACTS={
+              '1':('💬 Регистрация и вопросы – Яна\n🔗 Подробнее на сайте','Яне',False),
+              '13':('📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте','Софии',False),
+              '12':('📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте','Софии',False),
+              '7':('💬 Реєстрація та запитання – Тетяна\n🔗 Докладніше на сайті','Тетяні',True),
+              '9':('Вопросы – Дмитрий\nПодробнее на сайте','Дмитрию',False)
+          }
+          LABEL='www.myBERLIN.online'
+          def rewrite(old,rid,row):
+              t=old.message
+              if rid in CONTACTS:
+                  segment,name,ua=CONTACTS[rid]
+                  a=t.index(segment);b=a+len(segment)
+                  existing=[e.url for e in old.entities or [] if isinstance(e,types.MessageEntityTextUrl) and e.offset>=UNITS(t[:a]) and e.offset+e.length<=UNITS(t[:b])]
+                  contact=next(u for u in existing if u.startswith('https://t.me/'))
+                  card=next(u for u in existing if u.startswith('https://myberlin.online/?event='))
+                  block=('🔗 Докладніше та реєстрація на сайті ' if ua else '🔗 Подробнее и регистрация на сайте ')+LABEL+'\n'+('💬 Залишилися запитання? – напишіть ' if ua else '💬 Остались вопросы? – напишите ')+name
+                  assert t.count(segment)==1 and '?' in card and 'utm_' not in card,'registration block changed'
+                  a=t.index(segment);b=a+len(segment)
+                  links=[(LABEL,card),(name,contact)]
+              elif rid in {'15','16','17','18','19'}:
+                  a=t.index('\n\n#')+2;b=a
+                  block='🔗 Подробнее и регистрация на сайте '+LABEL+'\n\n'
+                  links=[(LABEL,row[11])]
+              else:
+                  segment='Темы встреч объявим отдельно. Приходите! ❤️'
+                  assert t.count(segment)==1
+                  a=t.index(segment);b=a+len(segment)
+                  block='Темы объявим отдельно. Регистрация – по датам.'
+                  links=[]
+              new=t[:a]+block+t[b:]
+              start=UNITS(t[:a]);end=UNITS(t[:b]);delta=UNITS(block)-(end-start)
+              es=[]
+              for e in old.entities or []:
+                  clone=copy.copy(e)
+                  if e.offset+e.length<=start:es.append(clone)
+                  elif e.offset>=end:
+                      clone.offset+=delta;es.append(clone)
+                  else:
+                      assert e.offset>=start and e.offset+e.length<=end,'entity crosses changed segment'
+              for label,url in links:
+                  offset=a+block.index(label)
+                  es.append(types.MessageEntityTextUrl(offset=UNITS(new[:offset]),length=UNITS(label),url=url))
               es.sort(key=lambda e:(e.offset,-e.length))
+              assert UNITS(new)<=1024,(rid,UNITS(new))
+              footer=LABEL
+              assert any(isinstance(e,types.MessageEntityTextUrl) and e.offset==UNITS(new[:new.rfind(footer)]) and re.fullmatch(r'https://myberlin\.online/[^/?#]+/[^/?#]+',e.url) for e in es)
               return new,es
-          ARTICLES={str(row[0]): url for (_,row),url in zip(EXPECTED,VERIFIED_URLS)}
-          print('VERIFIED ARTICLE MAP',ARTICLES,flush=True)
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
               sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
@@ -89,85 +93,52 @@ jobs:
                   await user.connect()
                   assert await user.is_user_authorized()
                   user.flood_sleep_threshold=0
-                  dest=await user.get_entity('HorizontHilfe');assert isinstance(dest,types.Channel) and dest.username.lower()=='horizonthilfe'
+                  dest=await user.get_entity('HorizontHilfe')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='horizonthilfe'
                   chan=await user.get_input_entity(dest)
-                  bot_entity=await user.get_entity(bot_settings()[1]);assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
                   async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
                   initial=await queue()
-                  print('QUEUE IDs',[(m.id,m.date.astimezone(TZ).isoformat(),bool(m.photo),bool(m.poll)) for m in initial],flush=True)
-                  for n,original in EXPECTED:
-                      row=read(n)
-                      rid=row[0]
-                      assert row[0:3]==original[0:3] and row[4]==original[4] and row[5]=='Запланировано' and row[10:14]==original[10:14], 'row identity changed'
+                  assert sum(bool(m.photo) for m in initial)==18 and sum(bool(m.poll) for m in initial)==3
+                  for n,rid in ROWS.items():
                       try:
-                          assert read(n)==row,'sheet changed'
-                          old_id=int(row[6])
-                          old=next(m for m in await queue() if m.id==old_id)
+                          row=read(n)
+                          assert row[0]==rid and row[4]=='HorizontHilfe' and row[5]=='Запланировано'
+                          mid=int(row[6])
+                          old=next(m for m in await queue() if m.id==mid)
                           when=datetime.strptime(row[1]+' '+row[2],'%d.%m.%Y %H:%M:%S').replace(tzinfo=TZ)
-                          assert old.date==when and old.photo and (when-datetime.now(TZ)).total_seconds()>7200
-                          assert (old.message or '').rstrip()==row[3].rstrip(),'old text differs from sheet'
-                          pairs=((row[10],row[11]),(row[12],row[13]))
-                          assert all(a and u and url_sig(u) for a,u in pairs)
-                          txt,entities=rewrite(old,rid)
-                          assert not any(m.id!=old_id and (m.message or '')==txt and m.date==when for m in await queue()),'new text already exists'
-                          photo_url=original[8]
-                          from PIL import Image,ImageChops,ImageStat
-                          photo=find_photo_by_url(photo_url);assert photo and photo.getvalue()
-                          raw=await user.download_media(old,bytes);assert raw
-                          def norm(buf):
-                              return Image.open(io.BytesIO(buf)).convert('RGB').resize((256,256))
-                          def diff(a,b):
-                              d=ImageChops.difference(norm(a),norm(b))
-                              return sum(ImageStat.Stat(d).mean)/3
-                          delta=diff(raw,photo.getvalue())
-                          print('COVER COMPARISON',rid,round(delta,2),flush=True)
-                          def write_rich(text,ents,newid,url):
-                              marks={0,UNITS(text)}
-                              for e in ents:
-                                  if isinstance(e,(types.MessageEntityBold,types.MessageEntityItalic,types.MessageEntityTextUrl,types.MessageEntityUnderline,types.MessageEntityStrike)):
-                                      marks.update([e.offset,e.offset+e.length])
-                              runs=[]
-                              for start in sorted(marks)[:-1]:
-                                  fmt={}
-                                  for e in ents:
-                                      if e.offset<=start<e.offset+e.length:
-                                          if isinstance(e,types.MessageEntityBold):fmt['bold']=True
-                                          elif isinstance(e,types.MessageEntityItalic):fmt['italic']=True
-                                          elif isinstance(e,types.MessageEntityUnderline):fmt['underline']=True
-                                          elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
-                                          elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
-                                  runs.append({'startIndex':start,'format':fmt})
-                              sheet.update(range_name=f'G{n}',values=[[str(newid)]],value_input_option='RAW')
-                              sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':text},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}}]})
-                              if row[8]!=url:sheet.update(range_name=f'I{n}',values=[[url]],value_input_option='RAW')
-                          if txt==old.message and sig(old.entities)==sig(entities) and markup_matches(old,pairs) and delta<7 and row[8]==photo_url:
-                              write_rich(txt,entities,old_id,photo_url)
-                              print('VERIFIED UNCHANGED',rid,old_id,flush=True)
-                              continue
-                          photo.seek(0)
-                          msg=await send_inline_photo(user,chan,txt,photo,when,entities,pairs,lambda:read(n)==row,sig)
-                          scheduled=await queue()
-                          new=next(m for m in scheduled if m.id==msg.id)
-                          assert any(m.id==old_id for m in scheduled)
-                          assert new.date==when and new.photo and new.via_bot_id==bot_entity.id and new.message==txt and sig(new.entities)==sig(entities) and markup_matches(new,pairs)
+                          assert old.photo and old.date==when and (when-datetime.now(TZ)).total_seconds()>7200 and old.message==row[3]
+                          assert old.reply_markup and len(old.reply_markup.rows)==2 and all(len(r.buttons)==1 for r in old.reply_markup.rows)
+                          txt,ents=rewrite(old,rid,row)
                           assert read(n)==row
-                          actual_photo=await user.download_media(new,bytes)
-                          if diff(actual_photo,photo.getvalue())>=7:
-                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]))
-                              raise RuntimeError('replacement cover does not match approved original; previous kept')
-                          await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
-                          final=await queue();assert not any(m.id==old_id for m in final) and len([m for m in final if m.message==txt and m.date==when])==1
-                          newrow=row[:];newrow[3]=txt;newrow[6]=str(new.id);newrow[8]=photo_url
-                          write_rich(txt,entities,new.id,photo_url)
-                          assert read(n)==newrow
-                          print('VERIFIED',rid,old_id,new.id,when.isoformat(),'UTF16',UNITS(txt),'two buttons, exact caption and article URL, cover',flush=True)
-                          await asyncio.sleep(10)
+                          await user(functions.messages.EditMessageRequest(peer=chan,id=mid,message=txt,schedule_date=when,entities=ents))
+                          new=next(m for m in await queue() if m.id==mid)
+                          assert new.message==txt and new.date==when and new.photo.id==old.photo.id and new.reply_markup.to_dict()==old.reply_markup.to_dict() and sig(new.entities)==sig(ents)
+                          marks={0,UNITS(txt)}
+                          for e in ents:
+                              if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityTextUrl','MessageEntityUnderline','MessageEntityStrike'):
+                                  marks.update([e.offset,e.offset+e.length])
+                          runs=[]
+                          for start in sorted(marks)[:-1]:
+                              fmt={}
+                              for e in ents:
+                                  if e.offset<=start<e.offset+e.length:
+                                      if isinstance(e,types.MessageEntityBold):fmt['bold']=True
+                                      elif isinstance(e,types.MessageEntityItalic):fmt['italic']=True
+                                      elif isinstance(e,types.MessageEntityUnderline):fmt['underline']=True
+                                      elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
+                                      elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
+                              runs.append({'startIndex':start,'format':fmt})
+                          assert read(n)==row
+                          sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':txt},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}}]})
+                          assert read(n)[3]==txt
+                          print('VERIFIED IN PLACE',rid,mid,flush=True)
                       except Exception as x:
                           print('BLOCKED',rid,type(x).__name__,str(x),flush=True)
-                          if 'FloodWait' in type(x).__name__:raise
-                  print('FINAL QUEUE',[(m.id,m.date.astimezone(TZ).isoformat(),bool(m.photo),bool(m.poll)) for m in await queue()],flush=True)
+                          raise
+                  final=await queue()
+                  assert sorted(m.id for m in initial)==sorted(m.id for m in final)
+                  print('FINAL QUEUE VERIFIED',len(final),flush=True)
               finally:
                   await user.disconnect()
           asyncio.run(main())
-          
           PY
