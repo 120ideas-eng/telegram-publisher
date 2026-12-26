@@ -1,4 +1,4 @@
-name: HORIZONT remove generic hashtags from scheduled posts
+name: HORIZONT approved meeting contacts and trainer links
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -32,7 +32,7 @@ jobs:
           p.write_text(s)
           PY
           python3 -m py_compile inline_buttons.py
-      - name: Remove only prohibited hashtags from scheduled captions
+      - name: Add approved organizer contact and trainer link and time
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -60,36 +60,46 @@ jobs:
           UNITS=lambda s:len(s.encode('utf-16-le'))//2
           def sig(es):
               return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl'))
-          ROWS={2:'1',3:'13',4:'6',5:'7',6:'12',7:'14',8:'2',9:'9',10:'10',11:'11',12:'15',13:'16',14:'17',15:'18',16:'19',21:'20',22:'21',23:'22'}
-          BLOCKED_TAGS={'berlin','берлин','берлін','deutschland','германия','німеччина','ukraine','украина','україна','ukrainer','ukrainerin','украинцы','українці','deutsche','немцы','німці','horizont','українцівнімеччині','українцінімеччини','ukraineindeutschland','ukrainerindeutschland'}
+          ROWS={9:'9',12:'15',13:'16',14:'17',15:'18',16:'19'}
           def rewrite(old,rid,row):
               t=old.message
-              spans=[]
-              for m in re.finditer(r'(?<![\w#])#\w+',t):
-                  if m.group()[1:].casefold() not in BLOCKED_TAGS:continue
-                  a,b=m.span()
-                  if t[b:b+1]==' ':b+=1
-                  elif a>0 and t[a-1]==' ':a-=1
-                  spans.append((a,b))
-              assert spans,'no prohibited tag'
-              assert len(spans)==2,(rid,len(spans))
-              new=t
-              es=[copy.copy(e) for e in old.entities or []]
-              for a,b in reversed(spans):
-                  start,end=UNITS(t[:a]),UNITS(t[:b])
-                  adjusted=[]
-                  for e in es:
-                      if e.offset+e.length<=start:adjusted.append(e)
+              if rid=='9':
+                  assert t.count('15:00–20:00')==1
+                  t=t.replace('15:00–20:00','15:30–20:30',1)
+                  before='Программа и регистрация\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online'
+                  after='🔗 Подробнее о мероприятии на сайте www.myBERLIN.online\n🔗 Регистрация и покупка билетов на сайте gadecky.kod-lichtblick.de'
+                  assert t.count(before)==1
+                  a=t.index(before);b=a+len(before)
+                  start,end=UNITS(t[:a]),UNITS(t[:b]);delta=UNITS(after)-(end-start)
+                  es=[]
+                  for e in old.entities or []:
+                      e=copy.copy(e)
+                      if e.offset+e.length<=start:es.append(e)
                       elif e.offset>=end:
-                          e.offset-=end-start;adjusted.append(e)
-                      else:
-                          assert e.offset>=start and e.offset+e.length<=end and isinstance(e,types.MessageEntityHashtag),'entity crosses changed tag'
-                  es=adjusted
-                  new=new[:a]+new[b:]
+                          e.offset+=delta;es.append(e)
+                      else:assert e.offset>=start and e.offset+e.length<=end
+                  for label,url in [('www.myBERLIN.online','https://myberlin.online/?event=H-20270123-0042'),('gadecky.kod-lichtblick.de','https://gadecky.kod-lichtblick.de/zapis.php')]:
+                      es.append(types.MessageEntityTextUrl(offset=start+UNITS(after[:after.index(label)]),length=UNITS(label),url=url))
+                  es.sort(key=lambda e:(e.offset,-e.length))
+                  new=t[:a]+after+t[b:]
+                  assert UNITS(new)<=1024
+                  return new,es
+              marker='🔗 Подробнее и регистрация на сайте www.myBERLIN.online'
+              assert t.count(marker)==1 and '💬 Остались вопросы?' not in t
+              pos=t.index(marker)+len(marker)
+              assert t[pos:pos+2]=='\n\n'
+              line='\n💬 Остались вопросы? – напишите Дмитрию'
+              start=UNITS(t[:pos]);delta=UNITS(line)
+              es=[copy.copy(e) for e in old.entities or []]
+              for e in es:
+                  if e.offset>=start:e.offset+=delta
+                  else:assert e.offset+e.length<=start
+              name='Дмитрию'
+              es.append(types.MessageEntityTextUrl(offset=start+UNITS(line[:line.index(name)]),length=UNITS(name),url='https://t.me/Dimitri_aus_Berlin'))
               es.sort(key=lambda e:(e.offset,-e.length))
+              new=t[:pos]+line+t[pos:]
               assert UNITS(new)<=1024
-              assert not any(m.group()[1:].casefold() in BLOCKED_TAGS for m in re.finditer(r'(?<![\w#])#\w+',new))
-              assert len(re.findall(r'(?m)^#\w+',new))==2
+              assert new.count(name)==1
               return new,es
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
