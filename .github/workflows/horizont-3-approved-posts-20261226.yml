@@ -1,4 +1,4 @@
-name: HORIZONT edit registration in place only
+name: HORIZONT verified registration replacements
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -15,21 +15,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt Pillow
-      - name: Edit verified scheduled captions in place only
+      - name: Set two full-width rows in this isolated job only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('inline_buttons.py')
+          s=p.read_text()
+          a=s.index('    if len(rows) != 1:')
+          b=s.index('    for btn,',a)
+          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
+                  return False
+              buttons = [row.buttons[0] for row in rows]
+          '''+s[b:]
+          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
+          p.write_text(s)
+          PY
+          python3 -m py_compile inline_buttons.py
+      - name: Replace verified scheduled captions only
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
         run: |
           python3 - <<'PY'
-          import asyncio,json,os,copy,re
+          import asyncio,json,os,copy,re,io
           from datetime import datetime
           from zoneinfo import ZoneInfo
           import gspread
           from google.oauth2.service_account import Credentials
           from telethon import TelegramClient,functions,types
           from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,bot_settings,url_sig
+          from photo_drive import find_photo_by_url
+          from PIL import Image,ImageChops,ImageStat
+          def diff(a,b):
+              def norm(buf):return Image.open(io.BytesIO(buf)).convert('RGB').resize((256,256))
+              return sum(ImageStat.Stat(ImageChops.difference(norm(a),norm(b))).mean)/3
           TZ=ZoneInfo('Europe/Berlin')
           UNITS=lambda s:len(s.encode('utf-16-le'))//2
           def sig(es):
@@ -96,9 +122,11 @@ jobs:
                   dest=await user.get_entity('HorizontHilfe')
                   assert isinstance(dest,types.Channel) and dest.username.lower()=='horizonthilfe'
                   chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1]);assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
                   async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
                   initial=await queue()
                   assert sum(bool(m.photo) for m in initial)==18 and sum(bool(m.poll) for m in initial)==3
+                  expected_ids={m.id for m in initial}
                   for n,rid in ROWS.items():
                       try:
                           row=read(n)
@@ -110,9 +138,28 @@ jobs:
                           assert old.reply_markup and len(old.reply_markup.rows)==2 and all(len(r.buttons)==1 for r in old.reply_markup.rows)
                           txt,ents=rewrite(old,rid,row)
                           assert read(n)==row
-                          await user(functions.messages.EditMessageRequest(peer=chan,id=mid,message=txt,schedule_date=when,entities=ents))
-                          new=next(m for m in await queue() if m.id==mid)
-                          assert new.message==txt and new.date==when and new.photo.id==old.photo.id and new.reply_markup.to_dict()==old.reply_markup.to_dict() and sig(new.entities)==sig(ents)
+                          assert txt!=old.message and not any(m.id!=mid and m.message==txt and m.date==when for m in await queue())
+                          pairs=((row[10],row[11]),(row[12],row[13]))
+                          assert all(a and u and url_sig(u) for a,u in pairs) and markup_matches(old,pairs)
+                          photo=find_photo_by_url(row[8]);assert photo and photo.getvalue()
+                          raw=await user.download_media(old,bytes);assert raw and diff(raw,photo.getvalue())<7
+                          photo.seek(0)
+                          msg=await send_inline_photo(user,chan,txt,photo,when,ents,pairs,lambda:read(n)==row,sig)
+                          scheduled=await queue()
+                          new=next(m for m in scheduled if m.id==msg.id)
+                          assert any(m.id==mid for m in scheduled) and new.id!=mid
+                          assert new.message==txt and new.date==when and new.photo and new.via_bot_id==bot_entity.id and new.reply_markup.to_dict()==old.reply_markup.to_dict() and sig(new.entities)==sig(ents)
+                          actual_photo=await user.download_media(new,bytes)
+                          if diff(actual_photo,photo.getvalue())>=7:
+                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]))
+                              raise RuntimeError('replacement cover differs; previous retained')
+                          assert read(n)==row
+                          await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                          final=await queue()
+                          assert not any(m.id==mid for m in final) and len([m for m in final if m.message==txt and m.date==when])==1
+                          expected_ids.remove(mid);expected_ids.add(new.id)
+                          assert {m.id for m in final}==expected_ids
+                          sheet.update(range_name=f'G{n}',values=[[str(new.id)]],value_input_option='RAW')
                           marks={0,UNITS(txt)}
                           for e in ents:
                               if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityTextUrl','MessageEntityUnderline','MessageEntityStrike'):
@@ -128,15 +175,18 @@ jobs:
                                       elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
                                       elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
                               runs.append({'startIndex':start,'format':fmt})
-                          assert read(n)==row
+                          newrow=row[:];newrow[6]=str(new.id)
+                          assert read(n)==newrow
                           sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':txt},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}}]})
-                          assert read(n)[3]==txt
-                          print('VERIFIED IN PLACE',rid,mid,flush=True)
+                          newrow[3]=txt
+                          assert read(n)==newrow
+                          print('VERIFIED REPLACEMENT',rid,mid,new.id,flush=True)
+                          await asyncio.sleep(10)
                       except Exception as x:
                           print('BLOCKED',rid,type(x).__name__,str(x),flush=True)
                           raise
                   final=await queue()
-                  assert sorted(m.id for m in initial)==sorted(m.id for m in final)
+                  assert {m.id for m in final}==expected_ids and sum(bool(m.photo) for m in final)==18 and sum(bool(m.poll) for m in final)==3
                   print('FINAL QUEUE VERIFIED',len(final),flush=True)
               finally:
                   await user.disconnect()
