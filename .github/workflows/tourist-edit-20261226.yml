@@ -41,7 +41,7 @@ jobs:
           def frag(s,e):return s.encode('utf-16-le')[2*e.offset:2*(e.offset+e.length)].decode('utf-16-le')
           def entkey(es):
               return sorted([(type(e).__name__,e.offset,e.length,getattr(e,'url','')) for e in es or []])
-          def btn(m):return [(b.text,getattr(b,'url',None)) for r in (getattr(getattr(m,'reply_markup',None),'rows',None) or []) for b in r.buttons]
+          def btn(m):return [(b.text,(getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None))) for r in (getattr(getattr(m,'reply_markup',None),'rows',None) or []) for b in r.buttons]
           def markup(m,p):
               return [len(r.buttons) for r in m.reply_markup.rows]==[1,1] and [(a,url_sig(b)) for a,b in btn(m)]==[(a,url_sig(b)) for a,b in p['pairs']]
           def rewrite(old,p):
