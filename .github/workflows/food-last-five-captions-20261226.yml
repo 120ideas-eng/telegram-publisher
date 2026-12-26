@@ -1,0 +1,205 @@
+name: Food Guide approved corrections
+on:
+  push:
+    branches: [food-last-five-captions-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-last-five-captions-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt Pillow
+      - name: Set two full-width rows in this isolated job only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('inline_buttons.py')
+          s=p.read_text()
+          a=s.index('    if len(rows) != 1:')
+          b=s.index('    for btn,',a)
+          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
+                  return False
+              buttons = [row.buttons[0] for row in rows]
+          '''+s[b:]
+          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
+          p.write_text(s)
+          PY
+          python3 -m py_compile inline_buttons.py
+      - name: Respect Telegram rate-limit waiting period
+        run: sleep 130
+      - name: Apply approved captions and native poll updates
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os,copy,io,re
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from urllib.parse import urlsplit
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,bot_settings,url_sig
+          from PIL import Image,ImageChops,ImageStat
+          DATA=json.loads("{\"28\":{\"id\":\"30\",\"oldMid\":\"172\",\"date\":\"26.02.2027\",\"time\":\"06:10:00\",\"oldText\":\"🍽 Сегодня встречаемся за общим столом\\n\\nА у вас уже есть планы на вечер? Если нет, приходите к нам. Вкусные угощения, новые знакомства и разговоры без спешки.\\n\\nНачинаем в 17:00, Spandauer Straße 2.\\n\\nУчастие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n#ВегетарианскаяКухня #Берлин\\n#VegetarischeKüche #Berlin\\n\\n🥕 @Теперь я живу в Берлине\\n🍉 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"text\":\"🍽 Сегодня встречаемся за общим столом\\n\\nА у вас уже есть планы на вечер? Если нет, приходите к нам. Вкусные угощения, новые знакомства и разговоры без спешки.\\n\\nНачинаем в 17:00, Spandauer Straße 2.\\n\\n🎟 Участие бесплатное.\\n      Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online\\n💬 Остались вопросы? – напишите Дмитрию\\n\\n#ВегетарианскаяКухня #Общение\\n#VegetarischeKüche #Begegnung\\n\\n❤️ – планирую прийти!\\n\\n🍉 @Теперь я живу в Берлине\\n🥒 @Берлинские вкусняшки\\n🍋 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"entities\":[{\"offset\":0,\"length\":38,\"type\":\"bold\"},{\"offset\":337,\"length\":19,\"url\":\"https://myberlin.online/?event=H-20270226-0058\",\"type\":\"url\"},{\"offset\":389,\"length\":7,\"url\":\"https://t.me/Dimitri_aus_Berlin\",\"type\":\"url\"},{\"offset\":485,\"length\":24,\"url\":\"https://t.me/myberlin_online\",\"type\":\"url\"},{\"offset\":513,\"length\":21,\"url\":\"https://t.me/BerlinFood\",\"type\":\"url\"},{\"offset\":538,\"length\":21,\"url\":\"https://t.me/BerlinTour\",\"type\":\"url\"},{\"offset\":561,\"length\":21,\"url\":\"https://myberlin.online/calendar\",\"type\":\"url\"},{\"offset\":583,\"length\":19,\"url\":\"https://myberlin.online/shopping/flohmarkt\",\"type\":\"url\"},{\"offset\":603,\"length\":16,\"url\":\"https://t.me/addlist/4sQ3tP6F_5pkNDUy\",\"type\":\"url\"}],\"pairs\":[\"Записаться на 26 февраля\",\"https://myberlin.online/?event=H-20270226-0058\"],\"oldPairs\":[\"Записаться на 26 февраля\",\"https://myberlin.online/?event=H-20270226-0058\"],\"cover\":\"https://drive.google.com/file/d/1HMwXnQoYlKkvjXczH_sdnISzcQyP9_nE/view\",\"newDate\":\"26.02.2027\"},\"29\":{\"id\":\"31\",\"oldMid\":\"187\",\"date\":\"10.03.2027\",\"time\":\"06:10:00\",\"oldText\":\"🥕 Привычные овощи, новые вкусы\\n\\nЕсли запечь морковь с тмином, приготовить баклажаны с чесноком или заправить салат кунжутом и лимоном, самые обычные продукты могут приятно удивить.\\n\\nВ эту пятницу продолжим наши встречи «Разговоры о важном», за общим столом и с вегетарианскими угощениями.\\n\\n📅 12 марта, 17:00–20:00\\n📍 Spandauer Straße 2, Berlin\\n\\nУчастие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n#ВегетарианскаяКухня #Берлин\\n#VegetarischeKüche #Berlin\\n\\n🥕 @Теперь я живу в Берлине\\n🍉 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"text\":\"🥕 Привычные овощи, новые вкусы\\n\\nЕсли запечь морковь с тмином, приготовить баклажаны с чесноком или заправить салат кунжутом и лимоном, самые обычные продукты могут приятно удивить.\\n\\nВ эту пятницу продолжим наши встречи «Разговоры о важном», за общим столом и с вегетарианскими угощениями.\\n\\n🗒️ 12 марта, 17:00–20:00\\n📍 Spandauer Straße 2, Berlin\\n\\n🎟 Участие бесплатное.\\n      Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online\\n💬 Остались вопросы? – напишите Дмитрию\\n\\n#ВегетарианскаяКухня #Общение\\n#VegetarischeKüche #Begegnung\\n\\n❤️ – планирую прийти!\\n\\n🥭 @Теперь я живу в Берлине\\n🍐 @Берлинские вкусняшки\\n🍇 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"entities\":[{\"offset\":0,\"length\":31,\"type\":\"bold\"},{\"offset\":486,\"length\":19,\"url\":\"https://myberlin.online/?event=H-20270312-0059\",\"type\":\"url\"},{\"offset\":538,\"length\":7,\"url\":\"https://t.me/Dimitri_aus_Berlin\",\"type\":\"url\"},{\"offset\":634,\"length\":24,\"url\":\"https://t.me/myberlin_online\",\"type\":\"url\"},{\"offset\":662,\"length\":21,\"url\":\"https://t.me/BerlinFood\",\"type\":\"url\"},{\"offset\":687,\"length\":21,\"url\":\"https://t.me/BerlinTour\",\"type\":\"url\"},{\"offset\":710,\"length\":21,\"url\":\"https://myberlin.online/calendar\",\"type\":\"url\"},{\"offset\":732,\"length\":19,\"url\":\"https://myberlin.online/shopping/tauschladen-shops-berlin\",\"type\":\"url\"},{\"offset\":752,\"length\":16,\"url\":\"https://t.me/addlist/4sQ3tP6F_5pkNDUy\",\"type\":\"url\"}],\"pairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\"],\"oldPairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\"],\"cover\":\"https://drive.google.com/file/d/1pEWEggK_rU-6FCRtgde3xj_Zq2uiD-4z/view\",\"newDate\":\"10.03.2027\"},\"30\":{\"id\":\"32\",\"oldMid\":\"188\",\"date\":\"12.03.2027\",\"time\":\"06:10:00\",\"oldText\":\"🍵 Сегодня вместе\\n\\nВечер пятницы можно провести и перед телевизором. А можно прийти к нам, познакомиться с новыми людьми, поговорить и попробовать что-нибудь вкусное.\\n\\nЖдём вас в 17:00 на Spandauer Straße 2.\\n\\nУчастие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n#ВегетарианскаяКухня #Берлин\\n#VegetarischeKüche #Berlin\\n\\n🥕 @Теперь я живу в Берлине\\n🍉 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"text\":\"🍵 Сегодня вместе\\n\\nВечер пятницы можно провести и перед телевизором. А можно прийти к нам, познакомиться с новыми людьми, поговорить и попробовать что-нибудь вкусное.\\n\\nЖдём вас в 17:00 на Spandauer Straße 2.\\n\\n🎟 Участие бесплатное.\\n      Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online\\n💬 Остались вопросы? – напишите Дмитрию\\n\\n#ВегетарианскаяКухня #Общение\\n#VegetarischeKüche #Begegnung\\n\\n❤️ – планирую прийти!\\n\\n🍓 @Теперь я живу в Берлине\\n🥦 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"entities\":[{\"offset\":0,\"length\":17,\"type\":\"bold\"},{\"offset\":347,\"length\":19,\"url\":\"https://myberlin.online/?event=H-20270312-0059\",\"type\":\"url\"},{\"offset\":399,\"length\":7,\"url\":\"https://t.me/Dimitri_aus_Berlin\",\"type\":\"url\"},{\"offset\":495,\"length\":24,\"url\":\"https://t.me/myberlin_online\",\"type\":\"url\"},{\"offset\":523,\"length\":21,\"url\":\"https://t.me/BerlinFood\",\"type\":\"url\"},{\"offset\":548,\"length\":21,\"url\":\"https://t.me/BerlinTour\",\"type\":\"url\"},{\"offset\":571,\"length\":21,\"url\":\"https://myberlin.online/calendar\",\"type\":\"url\"},{\"offset\":593,\"length\":19,\"url\":\"https://myberlin.online/berlin-life/silvester-sicherheit\",\"type\":\"url\"},{\"offset\":613,\"length\":16,\"url\":\"https://t.me/addlist/4sQ3tP6F_5pkNDUy\",\"type\":\"url\"}],\"pairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\"],\"oldPairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\"],\"cover\":\"https://drive.google.com/file/d/1tzVaPI-eKdq_HPFnqXhmsRcO_MAr7fdt/view\",\"newDate\":\"12.03.2027\"},\"31\":{\"id\":\"33\",\"oldMid\":\"189\",\"date\":\"24.03.2027\",\"time\":\"06:10:00\",\"oldText\":\"🥗 Когда еда становится поводом встретиться\\n\\nИногда самые душевные разговоры начинаются вовсе не с важных вопросов, а с простого: «Попробуй, как вкусно!»\\n\\nВ эту пятницу состоится пятая встреча нашего цикла. За общим столом нас ждут вкусная вегетарианская еда и хорошая компания.\\n\\n📅 26 марта, 17:00–20:00\\n📍 Spandauer Straße 2, Berlin\\n\\nУчастие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n#ВегетарианскаяКухня #Берлин\\n#VegetarischeKüche #Berlin\\n\\n🥕 @Теперь я живу в Берлине\\n🍉 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"text\":\"🥗 Когда еда становится поводом встретиться\\n\\nИногда самые душевные разговоры начинаются вовсе не с важных вопросов, а с простого: «Попробуй, как вкусно!»\\n\\nВ эту пятницу состоится пятая встреча нашего цикла. За общим столом нас ждут вкусная вегетарианская еда и хорошая компания.\\n\\n🗒️ 26 марта, 17:00–20:00\\n📍 Spandauer Straße 2, Berlin\\n\\n🎟 Участие бесплатное.\\n      Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online\\n💬 Остались вопросы? – напишите Дмитрию\\n\\n#ВегетарианскаяКухня #Общение\\n#VegetarischeKüche #Begegnung\\n\\n❤️ – планирую прийти!\\n\\n🍒 @Теперь я живу в Берлине\\n🍅 @Берлинские вкусняшки\\n🍏 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"entities\":[{\"offset\":0,\"length\":43,\"type\":\"bold\"},{\"offset\":475,\"length\":19,\"url\":\"https://myberlin.online/?event=H-20270326-0060\",\"type\":\"url\"},{\"offset\":527,\"length\":7,\"url\":\"https://t.me/Dimitri_aus_Berlin\",\"type\":\"url\"},{\"offset\":623,\"length\":24,\"url\":\"https://t.me/myberlin_online\",\"type\":\"url\"},{\"offset\":651,\"length\":21,\"url\":\"https://t.me/BerlinFood\",\"type\":\"url\"},{\"offset\":676,\"length\":21,\"url\":\"https://t.me/BerlinTour\",\"type\":\"url\"},{\"offset\":699,\"length\":21,\"url\":\"https://myberlin.online/calendar\",\"type\":\"url\"},{\"offset\":721,\"length\":19,\"url\":\"https://myberlin.online/germany-life/adaptation-deutschland-migranten\",\"type\":\"url\"},{\"offset\":741,\"length\":16,\"url\":\"https://t.me/addlist/4sQ3tP6F_5pkNDUy\",\"type\":\"url\"}],\"pairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\"],\"oldPairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\"],\"cover\":\"https://drive.google.com/file/d/1M0dwSmJo7VsGAA_vJ3HIjMB0xaNa4YyJ/view\",\"newDate\":\"24.03.2027\"},\"32\":{\"id\":\"34\",\"oldMid\":\"190\",\"date\":\"26.03.2027\",\"time\":\"06:10:00\",\"oldText\":\"❤️ Сегодня встречаемся!\\n\\nПять пятниц, пять поводов познакомиться, поговорить и разделить с кем-то вкусную еду. Сегодня заключительная встреча нашего цикла.\\n\\nЖдём вас в 17:00 на Spandauer Straße 2.\\n\\nУчастие бесплатное. Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n#ВегетарианскаяКухня #Берлин\\n#VegetarischeKüche #Berlin\\n\\n🥕 @Теперь я живу в Берлине\\n🍉 @Берлинские вкусняшки\\n🍍 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"text\":\"❤️ Сегодня встречаемся!\\n\\nПять пятниц, пять поводов познакомиться, поговорить и разделить с кем-то вкусную еду. Сегодня заключительная встреча нашего цикла.\\n\\nЖдём вас в 17:00 на Spandauer Straße 2.\\n\\n🎟 Участие бесплатное.\\n      Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.\\n\\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online\\n💬 Остались вопросы? – напишите Дмитрию\\n\\n#ВегетарианскаяКухня #Общение\\n#VegetarischeKüche #Begegnung\\n\\n❤️ – планирую прийти!\\n\\n🥕 @Теперь я живу в Берлине\\n🍊 @Берлинские вкусняшки\\n🥝 @Берлин туристический\\n\\nКалендарь мероприятий\\nwww.myBERLIN.online\\nБерлин на ладони\",\"entities\":[{\"offset\":0,\"length\":23,\"type\":\"bold\"},{\"offset\":336,\"length\":19,\"url\":\"https://myberlin.online/?event=H-20270326-0060\",\"type\":\"url\"},{\"offset\":388,\"length\":7,\"url\":\"https://t.me/Dimitri_aus_Berlin\",\"type\":\"url\"},{\"offset\":484,\"length\":24,\"url\":\"https://t.me/myberlin_online\",\"type\":\"url\"},{\"offset\":512,\"length\":21,\"url\":\"https://t.me/BerlinFood\",\"type\":\"url\"},{\"offset\":537,\"length\":21,\"url\":\"https://t.me/BerlinTour\",\"type\":\"url\"},{\"offset\":560,\"length\":21,\"url\":\"https://myberlin.online/calendar\",\"type\":\"url\"},{\"offset\":582,\"length\":19,\"url\":\"https://myberlin.online/germany-life/germans-stereotypes\",\"type\":\"url\"},{\"offset\":602,\"length\":16,\"url\":\"https://t.me/addlist/4sQ3tP6F_5pkNDUy\",\"type\":\"url\"}],\"pairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\"],\"oldPairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\"],\"cover\":\"https://drive.google.com/file/d/1oOuOjrd_GwYWtHtzciplJue9sce1hyA1/view\",\"newDate\":\"26.03.2027\"}}")
+          POLLS={}
+          TZ=ZoneInfo('Europe/Berlin')
+          UNITS=lambda s:len(s.encode('utf-16-le'))//2
+          def dt(d,t):return datetime.strptime(d+' '+t,'%d.%m.%Y %H:%M:%S').replace(tzinfo=TZ)
+          def sig(es):
+              return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl'))
+          def ents_of(x):
+              out=[]
+              for item in x['entities']:
+                  typ=item['type'];a=item['offset'];l=item['length']
+                  assert 0<=a<a+l<=UNITS(x['text'])
+                  cls={'bold':types.MessageEntityBold,'italic':types.MessageEntityItalic,'strike':types.MessageEntityStrike,'underline':types.MessageEntityUnderline,'url':types.MessageEntityTextUrl}[typ]
+                  out.append(cls(offset=a,length=l,**({'url':item['url']} if typ=='url' else {})))
+              return out
+          def diff(a,b):
+              def norm(buf):return Image.open(io.BytesIO(buf)).convert('RGB').resize((256,256))
+              return sum(ImageStat.Stat(ImageChops.difference(norm(a),norm(b))).mean)/3
+          def flat(m):
+              return [v for row in (getattr(m.reply_markup,'rows',[]) or []) for btn in row.buttons for v in (btn.text, getattr(btn,'url',None) or getattr(getattr(btn,'type',None),'url',None))]
+          def psig(p):
+              d=p.to_dict();d.pop('id',None);d.pop('hash',None);return d
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+              assert sheet.title=='7. Berlin Food Guide'
+              def read(n):return (sheet.row_values(n)+['']*14)[:14]
+              def same(row,x,poll=False):
+                  assert row[0]==x['id'] and row[1]==x['date'] and row[2]==x['time'] and row[4]=='BerlinFood' and row[5]=='Запланировано' and row[6]==x['oldMid'] and row[8]==x['cover']
+                  if not poll:assert row[3]==x['oldText'] and [v for v in row[10:14] if v]==x['oldPairs']
+              def write(n,row,txt,ents,newid,date,pairs=None):
+                  marks={0,UNITS(txt)}
+                  for e in ents:marks.update([e.offset,e.offset+e.length])
+                  runs=[]
+                  for start in sorted(marks)[:-1]:
+                      fmt={}
+                      for e in ents:
+                          if e.offset<=start<e.offset+e.length:
+                              if isinstance(e,types.MessageEntityBold):fmt['bold']=True
+                              elif isinstance(e,types.MessageEntityItalic):fmt['italic']=True
+                              elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
+                              elif isinstance(e,types.MessageEntityUnderline):fmt['underline']=True
+                              elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
+                      runs.append({'startIndex':start,'format':fmt})
+                  def req(col,values,fields='userEnteredValue'):
+                      return {'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':col,'endColumnIndex':col+len(values)},'rows':[{'values':values}],'fields':fields}}
+                  val=lambda s:{'userEnteredValue':{'stringValue':str(s)}}
+                  requests=[req(1,[val(date)]),req(3,[{'userEnteredValue':{'stringValue':txt},'textFormatRuns':runs}],'userEnteredValue,textFormatRuns'),req(6,[val(newid)])]
+                  if pairs is not None:requests.append(req(10,[val(v) for v in pairs]))
+                  sheet.spreadsheet.batch_update({'requests':requests})
+                  r=read(n)
+                  assert r[1]==date and r[3]==txt and r[6]==str(newid)
+                  if pairs is not None:assert r[10:14]==pairs+['']*(4-len(pairs))
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  dest=await user.get_entity('BerlinFood');assert isinstance(dest,types.Channel) and dest.username.lower()=='berlinfood'
+                  chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1]);assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
+                  async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  initial=await queue();expected={m.id for m in initial}
+                  assert sum(bool(m.photo) for m in initial)==34 and sum(bool(m.poll) for m in initial)==13
+                  problems=[]
+                  for nn,x in DATA.items():
+                      n=int(nn);mid=int(x['oldMid'])
+                      try:
+                          row=read(n);same(row,x)
+                          old=next(m for m in await queue() if m.id==mid)
+                          when=dt(x['date'],x['time']);target=dt(x['newDate'],x['time'])
+                          assert old.photo and old.date==when and old.message==x['oldText'] and flat(old)==x['oldPairs']
+                          assert (when-datetime.now(TZ)).total_seconds()>7200
+                          txt=x['text'];ents=ents_of(x);pairs=tuple(zip(x['pairs'][::2],x['pairs'][1::2]))
+                          assert UNITS(txt)<=1024 and len(pairs) in (1,2) and all(url_sig(u) and 'utm_' not in u for a,u in pairs)
+                          assert read(n)==row
+                          raw=await user.download_media(old,bytes);assert raw
+                          photo=io.BytesIO(raw);photo.name='approved.jpg'
+                          msg=await send_inline_photo(user,chan,txt,photo,target,ents,pairs,lambda:read(n)==row,sig)
+                          scheduled=await queue();new=next(m for m in scheduled if m.id==msg.id)
+                          assert any(m.id==mid for m in scheduled) and new.id!=mid
+                          try:
+                              assert new.message==txt and new.date==target and new.photo and new.via_bot_id==bot_entity.id and markup_matches(new,pairs) and sig(new.entities)==sig(ents)
+                              actual=await user.download_media(new,bytes);assert actual and diff(raw,actual)<7
+                              assert read(n)==row
+                          except Exception:
+                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]));raise
+                          await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                          expected.remove(mid);expected.add(new.id)
+                          final=await queue();assert {m.id for m in final}==expected
+                          write(n,row,txt,ents,new.id,x['newDate'],x['pairs'])
+                          print('POST VERIFIED',n,mid,new.id,flush=True)
+                          await asyncio.sleep(3)
+                      except Exception as exc:
+                          print('POST BLOCKED',n,type(exc).__name__,str(exc),flush=True);problems.append(n)
+                          assert {m.id for m in await queue()}==expected
+                  for nn,x in POLLS.items():
+                      n=int(nn);mid=int(x['oldMid'])
+                      try:
+                          assert read(22)[1]==DATA['22']['newDate'], 'Approved ordinary post move must be verified before swapping poll'
+                          row=read(n);same(row,x,True)
+                          assert x['q'] in row[3]
+                          m=next(m for m in await queue() if m.id==mid)
+                          when=dt(x['date'],x['time']);target=dt(x['newDate'],x['time'])
+                          assert m.date==when and isinstance(m.media,types.MessageMediaPoll) and m.media.poll.question.text==x['q']
+                          assert (when-datetime.now(TZ)).total_seconds()>7200
+                          assert not getattr(m.media.results,'total_voters',0)
+                          ph=m.media.attached_media;assert isinstance(ph,types.MessageMediaPhoto) and isinstance(ph.photo,types.Photo)
+                          if x['q']==x['newQ'] and when==target:
+                              print('POLL UNCHANGED VERIFIED',n,mid,flush=True);continue
+                          p=m.media.poll;np=copy.copy(p);np.id=0;np.hash=0
+                          question=copy.copy(p.question);question.text=x['newQ']
+                          assert x['newQ'].endswith(x['q'])
+                          shift=UNITS(x['newQ'])-UNITS(x['q'])
+                          question.entities=[copy.copy(e) for e in (p.question.entities or [])]
+                          for e in question.entities:e.offset+=shift
+                          np.question=question
+                          im=types.InputMediaPhoto(id=types.InputPhoto(id=ph.photo.id,access_hash=ph.photo.access_hash,file_reference=ph.photo.file_reference))
+                          assert read(n)==row
+                          await user(functions.messages.SendMediaRequest(peer=chan,media=types.InputMediaPoll(poll=np,attached_media=im),message='',schedule_date=target,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
+                          queued=await queue();added=[z for z in queued if z.id not in expected]
+                          assert len(added)==1;new=added[0]
+                          try:
+                              assert new.date==target and psig(new.media.poll)==psig(np)
+                              assert isinstance(new.media.attached_media,types.MessageMediaPhoto) and new.media.attached_media.photo.id==ph.photo.id
+                              assert any(z.id==mid and not getattr(z.media.results,'total_voters',0) for z in queued)
+                              assert read(n)==row
+                          except Exception:
+                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]));raise
+                          await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                          expected.remove(mid);expected.add(new.id);assert {z.id for z in await queue()}==expected
+                          # Preserve sheet poll specification; only replace its question if present verbatim.
+                          assert x['q'] in row[3]
+                          txt=row[3].replace(x['q'],x['newQ'],1)
+                          sheet.batch_update([{'range':f'B{n}','values':[[x['newDate']]]},{'range':f'D{n}','values':[[txt]]},{'range':f'G{n}','values':[[str(new.id)]]}],value_input_option='RAW')
+                          assert read(n)[1]==x['newDate'] and read(n)[3]==txt and read(n)[6]==str(new.id)
+                          print('POLL VERIFIED',n,mid,new.id,flush=True)
+                          await asyncio.sleep(4)
+                      except Exception as exc:
+                          print('POLL BLOCKED',n,type(exc).__name__,str(exc),flush=True);problems.append(n)
+                          assert {m.id for m in await queue()}==expected
+                  final=await queue();assert {m.id for m in final}==expected and sum(bool(m.photo) for m in final)==34 and sum(bool(m.poll) for m in final)==13
+                  print('FINAL QUEUE VERIFIED',len(final),'BLOCKED',problems,flush=True)
+                  assert not problems
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
