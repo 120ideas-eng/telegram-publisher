@@ -1,4 +1,4 @@
-name: HORIZONT verified registration replacements
+name: HORIZONT remove generic hashtags from scheduled posts
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -32,7 +32,7 @@ jobs:
           p.write_text(s)
           PY
           python3 -m py_compile inline_buttons.py
-      - name: Replace verified scheduled captions only
+      - name: Remove only prohibited hashtags from scheduled captions
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -60,54 +60,36 @@ jobs:
           UNITS=lambda s:len(s.encode('utf-16-le'))//2
           def sig(es):
               return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl'))
-          ROWS={2:'1',3:'13',5:'7',6:'12',7:'14',9:'9',12:'15',13:'16',14:'17',15:'18',16:'19'}
-          CONTACTS={
-              '1':('💬 Регистрация и вопросы – Яна\n🔗 Подробнее на сайте','Яне',False),
-              '13':('📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте','Софии',False),
-              '12':('📝 Регистрация в личных сообщениях у Софии: @Tiantan13\n🔗 Подробнее на сайте','Софии',False),
-              '7':('💬 Реєстрація та запитання – Тетяна\n🔗 Докладніше на сайті','Тетяні',True),
-              '9':('Вопросы – Дмитрий\nПодробнее на сайте','Дмитрию',False)
-          }
-          LABEL='www.myBERLIN.online'
+          ROWS={2:'1',3:'13',4:'6',5:'7',6:'12',7:'14',8:'2',9:'9',10:'10',11:'11',12:'15',13:'16',14:'17',15:'18',16:'19',21:'20',22:'21',23:'22'}
+          BLOCKED_TAGS={'berlin','берлин','берлін','deutschland','германия','німеччина','ukraine','украина','україна','ukrainer','ukrainerin','украинцы','українці','deutsche','немцы','німці','horizont','українцівнімеччині','українцінімеччини','ukraineindeutschland','ukrainerindeutschland'}
           def rewrite(old,rid,row):
               t=old.message
-              if rid in CONTACTS:
-                  segment,name,ua=CONTACTS[rid]
-                  a=t.index(segment);b=a+len(segment)
-                  existing=[e.url for e in old.entities or [] if isinstance(e,types.MessageEntityTextUrl) and e.offset>=UNITS(t[:a]) and e.offset+e.length<=UNITS(t[:b])]
-                  contact=next(u for u in existing if u.startswith('https://t.me/'))
-                  card=next(u for u in existing if u.startswith('https://myberlin.online/?event='))
-                  block=('🔗 Докладніше та реєстрація на сайті ' if ua else '🔗 Подробнее и регистрация на сайте ')+LABEL+'\n'+('💬 Залишилися запитання? – напишіть ' if ua else '💬 Остались вопросы? – напишите ')+name
-                  assert t.count(segment)==1 and '?' in card and 'utm_' not in card,'registration block changed'
-                  a=t.index(segment);b=a+len(segment)
-                  links=[(LABEL,card),(name,contact)]
-              elif rid in {'15','16','17','18','19'}:
-                  a=t.index('\n\n#')+2;b=a
-                  block='🔗 Подробнее и регистрация на сайте '+LABEL+'\n\n'
-                  links=[(LABEL,row[11])]
-              else:
-                  segment='Темы встреч объявим отдельно. Приходите! ❤️'
-                  assert t.count(segment)==1
-                  a=t.index(segment);b=a+len(segment)
-                  block='Темы объявим отдельно. Регистрация – по датам.'
-                  links=[]
-              new=t[:a]+block+t[b:]
-              start=UNITS(t[:a]);end=UNITS(t[:b]);delta=UNITS(block)-(end-start)
-              es=[]
-              for e in old.entities or []:
-                  clone=copy.copy(e)
-                  if e.offset+e.length<=start:es.append(clone)
-                  elif e.offset>=end:
-                      clone.offset+=delta;es.append(clone)
-                  else:
-                      assert e.offset>=start and e.offset+e.length<=end,'entity crosses changed segment'
-              for label,url in links:
-                  offset=a+block.index(label)
-                  es.append(types.MessageEntityTextUrl(offset=UNITS(new[:offset]),length=UNITS(label),url=url))
+              spans=[]
+              for m in re.finditer(r'(?<![\w#])#\w+',t):
+                  if m.group()[1:].casefold() not in BLOCKED_TAGS:continue
+                  a,b=m.span()
+                  if t[b:b+1]==' ':b+=1
+                  elif a>0 and t[a-1]==' ':a-=1
+                  spans.append((a,b))
+              assert spans,'no prohibited tag'
+              assert len(spans)==2,(rid,len(spans))
+              new=t
+              es=[copy.copy(e) for e in old.entities or []]
+              for a,b in reversed(spans):
+                  start,end=UNITS(t[:a]),UNITS(t[:b])
+                  adjusted=[]
+                  for e in es:
+                      if e.offset+e.length<=start:adjusted.append(e)
+                      elif e.offset>=end:
+                          e.offset-=end-start;adjusted.append(e)
+                      else:
+                          assert e.offset>=start and e.offset+e.length<=end and isinstance(e,types.MessageEntityHashtag),'entity crosses changed tag'
+                  es=adjusted
+                  new=new[:a]+new[b:]
               es.sort(key=lambda e:(e.offset,-e.length))
-              assert UNITS(new)<=1024,(rid,UNITS(new))
-              footer=LABEL
-              assert any(isinstance(e,types.MessageEntityTextUrl) and e.offset==UNITS(new[:new.rfind(footer)]) and re.fullmatch(r'https://myberlin\.online/[^/?#]+/[^/?#]+',e.url) for e in es)
+              assert UNITS(new)<=1024
+              assert not any(m.group()[1:].casefold() in BLOCKED_TAGS for m in re.finditer(r'(?<![\w#])#\w+',new))
+              assert len(re.findall(r'(?m)^#\w+',new))==2
               return new,es
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
