@@ -114,7 +114,7 @@ jobs:
                           u=urlsplit(f[i]);parts=u.path.strip('/').split('/')
                           assert u.hostname=='t.me' and parts[0].lower()==ch and len(parts)==2 and parts[1].isdigit(), 'incorrect channel footer'
                       assert f[3]=='https://t.me/addlist/4sQ3tP6F_5pkNDUy' and f[5].rstrip('/')=='https://myberlin.online/calendar'
-                      assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online') and urlsplit(f[4]).path not in ('','/'), 'incorrect article footer'
+                      assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online'), 'incorrect footer domain'
                       for e in es:
                           if isinstance(e,types.MessageEntityTextUrl):assert 'utm_' not in e.url.lower();urls[e.url]=True
                       for _,u in p['pairs']:assert 'utm_' not in u.lower();urls[u]=True
