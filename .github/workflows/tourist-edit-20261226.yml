@@ -110,8 +110,17 @@ jobs:
                   articles=['https://myberlin.online/kinder/kak-vybrat-shkolu-v-germanii','https://myberlin.online/berlin-life/gardens','https://myberlin.online/shopping/flohmarkt','https://myberlin.online/berlin-life/berlin-regierender-buergermeister','https://myberlin.online/germany-life/bremen','https://myberlin.online/berlin-life/gorlitzer-park','https://myberlin.online/germany-life/germans-stereotypes','https://myberlin.online/food/foodsharing','https://myberlin.online/oeffi/passenger-rights-germany']
                   # Use distinct real article pages for the footer, avoiding the same destination as the buttons.
                   articles=articles[1:]+articles[:1]
-                  for u in articles:
-                      h=requests.get(u,timeout=12);assert h.status_code==200 and urlsplit(h.url).path not in ('','/'), 'article not accessible '+u
+                  verified_articles=[]
+                  for u in articles+['https://myberlin.online/geld/strukturierung-dokumente','https://myberlin.online/be-connected/wechsel-provider-deutschland','https://myberlin.online/kinder/kak-vybrat-shkolu-v-germanii']:
+                      if u in verified_articles:continue
+                      try:
+                          h=requests.get(u,timeout=12);valid=h.status_code==200 and urlsplit(h.url).hostname in ('myberlin.online','www.myberlin.online') and urlsplit(h.url).path not in ('','/')
+                          print('ARTICLE CHECK',u,h.status_code,valid,flush=True)
+                          if valid:verified_articles.append(u)
+                      except requests.RequestException:print('ARTICLE UNAVAILABLE',u,flush=True)
+                      if len(verified_articles)==9:break
+                  assert len(verified_articles)==9,'not enough accessible distinct blog articles'
+                  articles=verified_articles
                   channel_ids={}
                   for ch in ['berlintour','horizonthilfe','myberlin_online']:
                       history=await c.get_messages(ch,limit=60)
@@ -131,7 +140,9 @@ jobs:
                       assert f[3]=='https://t.me/addlist/4sQ3tP6F_5pkNDUy' and f[5].rstrip('/')=='https://myberlin.online/calendar'
                       assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online'), 'incorrect article footer domain'
                       k=len(prepared)
-                      desired=[f'https://t.me/{ch}/{channel_ids[ch][k]}' for ch in ['berlintour','horizonthilfe','myberlin_online']]+[f[3],articles[k],f[5]]
+                      used_articles={x[-1][4] for x in prepared}
+                      article=next(u for u in articles if u not in used_articles and u!=p['pairs'][1][1])
+                      desired=[f'https://t.me/{ch}/{channel_ids[ch][k]}' for ch in ['berlintour','horizonthilfe','myberlin_online']]+[f[3],article,f[5]]
                       # Update only footer link destinations, using its labels/offsets rather than equal URL values.
                       labels=['@Берлинские экскурсии',"@Дайджест от Горизонт'а",'@Теперь я живу в Берлине','Берлин на ладони','www.myBERLIN.online','Календарь мероприятий']
                       for i,l in enumerate(labels):
