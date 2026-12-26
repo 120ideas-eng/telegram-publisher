@@ -1,0 +1,160 @@
+name: Food Guide – 11 approved date-specific invitations
+on:
+  push:
+    branches: [food-11-approved-anons-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-11-approved-anons-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Schedule exactly eleven approved invitations
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import asyncio, json, os, time
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from gspread.exceptions import APIError
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+          from telethon.tl.types import MessageEntityBold, MessageEntityItalic, MessageEntityUnderline, MessageEntityStrike, MessageEntityTextUrl
+          from inline_buttons import send_inline_photo, markup_matches, bot_settings
+          from publisher_safety import parse_schedule, caption_length
+          from photo_drive import find_photo_by_url
+          from rich_text import entity_specs, read_cell, canonical
+          def entities_for(sheet, number, text):
+              specs = entity_specs(read_cell(sheet, number), text)
+              types = {
+                  "bold": MessageEntityBold,
+                  "italic": MessageEntityItalic,
+                  "underline": MessageEntityUnderline,
+                  "strike": MessageEntityStrike,
+              }
+              result = []
+              for kind, offset, length, url in specs:
+                  if kind == "link":
+                      result.append(MessageEntityTextUrl(offset, length, url))
+                  else:
+                      result.append(types[kind](offset, length))
+              return result
+          
+          
+          def entity_signature(entities):
+              kinds = {
+                  MessageEntityBold: "bold",
+                  MessageEntityItalic: "italic",
+                  MessageEntityUnderline: "underline",
+                  MessageEntityStrike: "strike",
+                  MessageEntityTextUrl: "link",
+              }
+              return canonical([
+                  (kinds[type(item)], item.offset, item.length, getattr(item, "url", ""))
+                  for item in (entities or []) if type(item) in kinds
+              ])
+          
+          
+          def formatting_matches(message, desired):
+              return entity_signature(getattr(message, "entities", None)) == entity_signature(desired)
+          
+          EXPECTED=[["24","08.01.2027","06:10:00","Записаться на 29 января","https://myberlin.online/?event=H-20270129-0056"],["25","27.01.2027","06:10:00","Записаться на 29 января","https://myberlin.online/?event=H-20270129-0056"],["26","29.01.2027","06:10:00","Записаться на 29 января","https://myberlin.online/?event=H-20270129-0056"],["27","10.02.2027","06:10:00","Записаться на 12 февраля","https://myberlin.online/?event=H-20270212-0057"],["28","12.02.2027","06:10:00","Записаться на 12 февраля","https://myberlin.online/?event=H-20270212-0057"],["29","24.02.2027","06:10:00","Записаться на 26 февраля","https://myberlin.online/?event=H-20270226-0058"],["30","26.02.2027","06:10:00","Записаться на 26 февраля","https://myberlin.online/?event=H-20270226-0058"],["31","10.03.2027","06:10:00","Записаться на 12 марта","https://myberlin.online/?event=H-20270312-0059"],["32","12.03.2027","06:10:00","Записаться на 12 марта","https://myberlin.online/?event=H-20270312-0059"],["33","24.03.2027","06:10:00","Записаться на 26 марта","https://myberlin.online/?event=H-20270326-0060"],["34","26.03.2027","06:10:00","Записаться на 26 марта","https://myberlin.online/?event=H-20270326-0060"]]
+          TZ=ZoneInfo('Europe/Berlin')
+          class LimitedHTTPClient(gspread.HTTPClient):
+              def __init__(self,*args,**kwargs):
+                  super().__init__(*args,**kwargs)
+                  self.last=0.0
+              def request(self,*args,**kwargs):
+                  for i in range(5):
+                      time.sleep(max(0,1.6-(time.monotonic()-self.last)))
+                      self.last=time.monotonic()
+                      try: return super().request(*args,**kwargs)
+                      except APIError as exc:
+                          if getattr(getattr(exc,'response',None),'status_code',None)!=429 or i==4: raise
+                          time.sleep(2**(i+1))
+          def read(sheet,n):
+              return (sheet.row_values(n)+['']*14)[:14]
+          def ready(sheet,n,row,when):
+              return read(sheet,n)==row and (when-datetime.now(TZ)).total_seconds()>7200
+          async def main():
+              assert len(EXPECTED)==11 and {x[0] for x in EXPECTED}=={str(i) for i in range(24,35)}
+              credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              sheet=gspread.authorize(credentials,http_client=LimitedHTTPClient).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+              assert sheet.title=='7. Berlin Food Guide'
+              assert sheet.row_values(1)[10:14]==['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2']
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  user.flood_sleep_threshold=0
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  dest=await user.get_entity('BerlinFood')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='berlinfood'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False))
+                  token,name=bot_settings()
+                  assert name=='myberlin_media_bot'
+                  bot_entity=await user.get_entity(name)
+                  assert bot_entity.bot and bot_entity.username.lower()==name
+                  async def queue():
+                      return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  ids=sheet.col_values(1)
+                  todo=[]
+                  for pid,date,clock,label,url in EXPECTED:
+                      assert ids.count(pid)==1
+                      n=ids.index(pid)+1
+                      row=read(sheet,n)
+                      assert row[:3]==[pid,date,clock] and row[4:7]==['BerlinFood','Черновик',''] and row[10:14]==[label,url,'',''] and not row[9] and row[8] and row[3]
+                      text=row[3]
+                      assert caption_length(text)<=1024
+                      when=parse_schedule(date,clock,TZ)
+                      assert (when-datetime.now(TZ)).total_seconds()>7200
+                      todo.append((pid,n,row,when,((label,url),)))
+                  for pid,n,row,when,pairs in todo:
+                      assert ready(sheet,n,row,when)
+                      text=row[3]
+                      entities=entities_for(sheet,n,text)
+                      q=await queue()
+                      matches=[m for m in q if (m.message or '').rstrip()==text.rstrip()]
+                      if matches:
+                          raise RuntimeError('Existing similar scheduled post; inspect ID '+pid)
+                      recent=[m async for m in user.iter_messages(chan,limit=200)]
+                      assert not any((m.message or '').rstrip()==text.rstrip() for m in recent),'Already published similar post'
+                      photo=find_photo_by_url(row[8])
+                      assert photo and photo.getvalue(),'Source photo not available'
+                      def validate():
+                          return ready(sheet,n,row,when) and entity_signature(entities_for(sheet,n,text))==entity_signature(entities)
+                      msg=await send_inline_photo(user,chan,text,photo,when,entities,pairs,validate,entity_signature)
+                      q=await queue()
+                      matches=[m for m in q if (m.message or '').rstrip()==text.rstrip()]
+                      assert len(matches)==1
+                      actual=matches[0]
+                      assert actual.id==msg.id and actual.date==when and actual.message==text and actual.photo and actual.photo.id==msg.photo.id and actual.via_bot_id==bot_entity.id and formatting_matches(actual,entities) and markup_matches(actual,pairs)
+                      assert ready(sheet,n,row,when)
+                      sheet.update(range_name=f'F{n}:G{n}',values=[['Запланировано',str(msg.id)]],value_input_option='RAW')
+                      expected=list(row);expected[5]='Запланировано';expected[6]=str(msg.id)
+                      assert read(sheet,n)==expected
+                      print('PASS',pid,msg.id,when.isoformat(),'photo, entities and one date-specific button confirmed')
+                      await asyncio.sleep(12)
+                  print('ALL 11 VERIFIED')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          
+          PY
