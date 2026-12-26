@@ -1,0 +1,158 @@
+name: Food Guide approved buttons
+on:
+  push:
+    branches: [food-final-approved-buttons-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-final-approved-buttons-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt Pillow
+      - name: Set two full-width rows in this isolated job only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('inline_buttons.py')
+          s=p.read_text()
+          a=s.index('    if len(rows) != 1:')
+          b=s.index('    for btn,',a)
+          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
+                  return False
+              buttons = [row.buttons[0] for row in rows]
+          '''+s[b:]
+          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
+          s='\n'.join(line for line in s.split('\n') if 'EXPECTED ENTITIES' not in line)
+          p.write_text(s)
+          PY
+          python3 -m py_compile inline_buttons.py
+      - name: Apply approved button pairs only
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os,io,logging
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,bot_settings,url_sig
+          from PIL import Image,ImageChops,ImageStat
+          logging.disable(logging.CRITICAL)
+          DATA=json.loads("{\"6\":{\"fingerprint\":\"a6852c350fbafa4f\",\"pairs\":[\"Как делиться продуктами\",\"https://myberlin.online/food/foodsharing\",\"Любимые ферментированные продукты\",\"https://t.me/BerlinFood/173\"]},\"7\":{\"fingerprint\":\"f10c1139af163862\",\"pairs\":[\"Как выбрать супермаркет\",\"https://myberlin.online/shopping/aktion-sonderangebotopen-discount-berlin\",\"Карта кафе и ресторанов\",\"https://t.me/myberlin_online/3087\"]},\"8\":{\"fingerprint\":\"bbb6219accbbfaab\",\"pairs\":[\"Как прошёл SOLI BRUNCH\",\"https://myberlin.online/?event=H-20261024-0054\",\"Индийские легенды и традиции\",\"https://t.me/myberlin_online/3297\"]},\"9\":{\"fingerprint\":\"e14f8afafb037dbe\",\"pairs\":[\"Записаться на 29 января\",\"https://myberlin.online/?event=H-20270129-0056\",\"Наше сообщество HORIZONT\",\"https://t.me/HorizontHilfe/405\"]},\"10\":{\"fingerprint\":\"d0f46fd6c71fb4e8\",\"pairs\":[\"Немцы без стереотипов\",\"https://myberlin.online/germany-life/germans-stereotypes\",\"Необычные кофейни Берлина\",\"https://t.me/BerlinTour/281\"]},\"11\":{\"fingerprint\":\"66556d9ba54a37d2\",\"pairs\":[\"Гастрономический Берлин\",\"https://myberlin.online/food\",\"Гастрономическая карта Берлина\",\"https://t.me/BerlinTour/258\"]},\"13\":{\"fingerprint\":\"5930848711da26ac\",\"pairs\":[\"Наша миссия – разные культуры\",\"https://myberlin.online/our-mission\",\"Что такое раклет\",\"https://t.me/myberlin_online/647\"]},\"14\":{\"fingerprint\":\"4448b7090a5a0261\",\"pairs\":[\"Берлинская уличная еда\",\"https://myberlin.online/food/street-food\",\"Кошачье кафе в Берлине\",\"https://t.me/BerlinTour/98\"]},\"15\":{\"fingerprint\":\"67d40ce39c2b66fb\",\"pairs\":[\"Парки и сады Берлина\",\"https://myberlin.online/berlin-life/gardens\",\"Зимние напитки и угощения\",\"https://t.me/myberlin_online/646\"]},\"19\":{\"fingerprint\":\"fde0be35b4381628\",\"pairs\":[\"Фудшеринг: еда без отходов\",\"https://myberlin.online/food/foodsharing\",\"Скидки и полезные приложения\",\"https://t.me/myberlin_online/3313\"]},\"20\":{\"fingerprint\":\"3d51ac9b326cca76\",\"pairs\":[\"Шоппинг в Берлине\",\"https://myberlin.online/shopping\",\"Индийские легенды и традиции\",\"https://t.me/myberlin_online/3297\"]},\"21\":{\"fingerprint\":\"278f1b3eddc40a1f\",\"pairs\":[\"Записаться на 29 января\",\"https://myberlin.online/?event=H-20270129-0056\",\"Что такое раклет\",\"https://t.me/myberlin_online/647\"]},\"22\":{\"fingerprint\":\"5be104a067bdcfe8\",\"pairs\":[\"Еда объединяет – SOLI BRUNCH\",\"https://myberlin.online/?event=H-20261024-0054\",\"Наше сообщество HORIZONT\",\"https://t.me/HorizontHilfe/405\"]},\"23\":{\"fingerprint\":\"483f9d51a54285f5\",\"pairs\":[\"Записаться на 29 января\",\"https://myberlin.online/?event=H-20270129-0056\",\"Гастрономическая карта Берлина\",\"https://t.me/BerlinTour/258\"]},\"25\":{\"fingerprint\":\"d2dd7bb2be66bd6e\",\"pairs\":[\"Записаться на 12 февраля\",\"https://myberlin.online/?event=H-20270212-0057\",\"Любимые ферментированные продукты\",\"https://t.me/BerlinFood/173\"]},\"26\":{\"fingerprint\":\"2c18812bc029fc19\",\"pairs\":[\"Записаться на 12 февраля\",\"https://myberlin.online/?event=H-20270212-0057\",\"Кофе в необычных местах\",\"https://t.me/BerlinTour/283\"]},\"27\":{\"fingerprint\":\"b1e176a8eb5130f9\",\"pairs\":[\"Записаться на 26 февраля\",\"https://myberlin.online/?event=H-20270226-0058\",\"Индийские легенды и традиции\",\"https://t.me/myberlin_online/3297\"]},\"28\":{\"fingerprint\":\"a2643e75e87d52e\",\"pairs\":[\"Записаться на 26 февраля\",\"https://myberlin.online/?event=H-20270226-0058\",\"Наше сообщество HORIZONT\",\"https://t.me/HorizontHilfe/405\"]},\"29\":{\"fingerprint\":\"a6aeb8276c00567\",\"pairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\",\"Скидки и полезные приложения\",\"https://t.me/myberlin_online/3313\"]},\"30\":{\"fingerprint\":\"9f7fe7b497531d5\",\"pairs\":[\"Записаться на 12 марта\",\"https://myberlin.online/?event=H-20270312-0059\",\"Кошачье кафе в Берлине\",\"https://t.me/BerlinTour/98\"]},\"31\":{\"fingerprint\":\"d8dc27ea7af8e275\",\"pairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\",\"Сервисы для продуктов и доставки\",\"https://t.me/myberlin_online/3312\"]},\"32\":{\"fingerprint\":\"c1c28531a73d1fde\",\"pairs\":[\"Записаться на 26 марта\",\"https://myberlin.online/?event=H-20270326-0060\",\"Гастрономическая карта Берлина\",\"https://t.me/BerlinTour/258\"]}}")
+          TZ=ZoneInfo('Europe/Berlin')
+          UNITS=lambda s:len(s.encode('utf-16-le'))//2
+          MANUAL=('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl')
+          def dt(d,t):return datetime.strptime(d+' '+t,'%d.%m.%Y %H:%M:%S').replace(tzinfo=TZ)
+          def sig(es):
+              return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in MANUAL)
+          def diff(a,b):
+              def norm(buf):return Image.open(io.BytesIO(buf)).convert('RGB').resize((256,256))
+              return sum(ImageStat.Stat(ImageChops.difference(norm(a),norm(b))).mean)/3
+          def flat(m):
+              return [v for row in (getattr(m.reply_markup,'rows',[]) or []) for btn in row.buttons for v in (btn.text, getattr(btn,'url',None) or getattr(getattr(btn,'type',None),'url',None))]
+          def fingerprint(row):
+              h=14695981039346656037
+              for c in chr(31).join(row):
+                  h=((h^ord(c))*1099511628211)&((1<<64)-1)
+              return format(h,'x')
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+              assert sheet.title=='7. Berlin Food Guide'
+              def read(n):return (sheet.row_values(n)+['']*14)[:14]
+              def write(n,row,newid,pairs):
+                  sheet.batch_update([{'range':f'G{n}','values':[[str(newid)]]},{'range':f'K{n}:N{n}','values':[pairs]}],value_input_option='RAW')
+                  expected=list(row);expected[6]=str(newid);expected[10:14]=pairs
+                  assert read(n)==expected
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  dest=await user.get_entity('BerlinFood');assert isinstance(dest,types.Channel) and dest.username.lower()=='berlinfood'
+                  chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1]);assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
+                  async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  initial=await queue();expected={m.id for m in initial}
+                  assert len(initial)==47 and sum(bool(m.photo) for m in initial)==34 and sum(bool(m.poll) for m in initial)==13
+                  initial_polls={m.id for m in initial if m.poll}
+                  # Verify all 22 exact approved source fingerprints before changing anything.
+                  for nn,x in DATA.items():
+                      n=int(nn);row=read(n)
+                      assert fingerprint(row)==x['fingerprint'] and row[4]=='BerlinFood' and row[5]=='Запланировано'
+                      old=next(m for m in initial if m.id==int(row[6]))
+                      assert old.photo and old.date==dt(row[1],row[2]) and old.message==row[3] and flat(old)==[v for v in row[10:14] if v]
+                  print('PREFLIGHT VERIFIED',len(DATA),flush=True)
+                  problems=[]
+                  for i,(nn,x) in enumerate(DATA.items()):
+                      n=int(nn);stage='source'
+                      if i==10 or i==20:
+                          print('RATE LIMIT PAUSE',flush=True)
+                          await asyncio.sleep(135)
+                      try:
+                          row=read(n);assert fingerprint(row)==x['fingerprint']
+                          mid=int(row[6]);old=next(m for m in await queue() if m.id==mid)
+                          when=dt(row[1],row[2]);txt=row[3]
+                          assert old.photo and old.date==when and old.message==txt and flat(old)==[v for v in row[10:14] if v]
+                          assert (when-datetime.now(TZ)).total_seconds()>7200
+                          ents=[e for e in (old.entities or []) if type(e).__name__ in MANUAL]
+                          pairs=tuple(zip(x['pairs'][::2],x['pairs'][1::2]))
+                          assert UNITS(txt)<=1024 and len(pairs)==2 and all(url_sig(u) and 'utm_' not in u for a,u in pairs)
+                          assert read(n)==row
+                          stage='copy'
+                          raw=await user.download_media(old,bytes);assert raw
+                          photo=io.BytesIO(raw);photo.name='approved.jpg'
+                          msg=await send_inline_photo(user,chan,txt,photo,when,ents,pairs,lambda:read(n)==row,sig)
+                          scheduled=await queue();new=next(m for m in scheduled if m.id==msg.id)
+                          assert any(m.id==mid for m in scheduled) and new.id!=mid
+                          try:
+                              stage='verify replacement'
+                              assert new.message==txt and new.date==when and new.photo and new.via_bot_id==bot_entity.id and markup_matches(new,pairs) and sig(new.entities)==sig(ents)
+                              actual=await user.download_media(new,bytes);assert actual and diff(raw,actual)<7
+                              assert read(n)==row
+                          except Exception:
+                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]));raise
+                          stage='remove prior copy'
+                          await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                          expected.remove(mid);expected.add(new.id)
+                          final=await queue();assert {m.id for m in final}==expected
+                          stage='verify sheet'
+                          write(n,row,new.id,x['pairs'])
+                          print('BUTTONS VERIFIED',n,flush=True)
+                          await asyncio.sleep(4)
+                      except Exception as exc:
+                          print('BUTTONS BLOCKED',n,stage,type(exc).__name__,flush=True);problems.append(n)
+                          assert {m.id for m in await queue()}==expected
+                  final=await queue();assert {m.id for m in final}==expected and len(final)==47 and {m.id for m in final if m.poll}==initial_polls
+                  all_photos={m.id:m for m in final if m.photo};assert len(all_photos)==34
+                  matched=set()
+                  for n in list(range(2,33))+[36,37,38]:
+                      row=read(n);m=all_photos[int(row[6])]
+                      assert m.message==row[3] and m.date==dt(row[1],row[2])
+                      pairs=tuple(zip(row[10:14:2],row[11:14:2]))
+                      if len(pairs)==2 and all(a and b for a,b in pairs) and markup_matches(m,pairs):matched.add(m.id)
+                  print('FINAL QUEUE VERIFIED',len(final),'FULL-WIDTH BUTTON POSTS',len(matched),'POLLS PRESERVED',len(initial_polls),'BLOCKED',problems,flush=True)
+                  assert not problems and len(matched)==34
+              finally:
+                  await user.disconnect()
+          try:
+              asyncio.run(main())
+          except Exception as exc:
+              print('FAILED',type(exc).__name__,flush=True)
+              raise SystemExit(1)
+          PY
