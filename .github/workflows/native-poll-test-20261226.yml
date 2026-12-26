@@ -1,4 +1,4 @@
-name: Native scheduled poll test – test channel only
+name: Visible native poll demo – test channel only
 on:
   push:
     branches: [native-poll-test-20261226]
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Verify native scheduled poll and clean own scheduled test
+      - name: Publish a single visible native poll demo in test channel
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -28,11 +28,11 @@ jobs:
           from telethon.sessions import StringSession
           async def main():
               client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
-              marker='HORIZONT POLL TEST '+uuid.uuid4().hex
+              marker='ТЕСТ · Что из ферментированных продуктов вы любите?'
               target=(datetime.now(timezone.utc)+timedelta(days=2)).replace(microsecond=0)
               chan=None
               async def queue():
-                  return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  return await client.get_messages(chan,limit=30)
               def question(msg):
                   q=getattr(getattr(getattr(msg,'media',None),'poll',None),'question',None)
                   return getattr(q,'text',q)
@@ -48,29 +48,22 @@ jobs:
                   fields=inspect.signature(types.Poll).parameters
                   print('POLL SUPPORTED FLAGS',list(fields))
                   assert 'multiple_choice' in fields and 'public_voters' in fields
-                  opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(['Первый','Второй','Третий'])],'multiple_choice':True,'public_voters':False}
+                  opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(['Квашеная капуста','Кефир или йогурт','Кимчи','Комбуча','Солёные огурцы естественного брожения','Пока ничего из этого'])],'multiple_choice':True,'public_voters':False}
                   if 'hash' in fields: opts['hash']=0
                   if 'revoting_disabled' in fields: opts['revoting_disabled']=False
                   if 'shuffle_answers' in fields: opts['shuffle_answers']=True
                   poll=types.Poll(**opts)
                   media=types.InputMediaPoll(poll=poll)
-                  assert not any(question(m)==marker for m in await queue())
-                  await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=target))
+                  assert not any(question(m)==marker for m in await queue()), 'Demo already exists'
+                  await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
                   matches=[m for m in await queue() if question(m)==marker]
-                  assert len(matches)==1 and matches[0].date==target
+                  assert len(matches)==1
                   result=matches[0].media.poll
-                  assert result.multiple_choice and not result.public_voters and len(result.answers)==3
+                  assert result.multiple_choice and not result.public_voters and len(result.answers)==6
                   assert not getattr(result,'revoting_disabled',False)
                   if 'shuffle_answers' in fields: assert result.shuffle_answers
-                  print('NATIVE SCHEDULED POLL PASS',matches[0].id,'multiple=true anonymous=true revoting allowed; shuffle supported', 'shuffle_answers' in fields)
+                  print('VISIBLE NATIVE POLL DEMO PASS',matches[0].id,'multiple=true anonymous=true revoting allowed; shuffle supported', 'shuffle_answers' in fields)
               finally:
-                  if chan is not None and client.is_connected():
-                      own=[m.id for m in await queue() if question(m)==marker and m.date==target]
-                      if own:
-                          assert len(own)==1
-                          await client(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=own))
-                          assert not any(question(m)==marker for m in await queue())
-                          print('TEST SCHEDULE CLEANUP PASS')
                   await client.disconnect()
           asyncio.run(main())
           
