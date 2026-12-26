@@ -1,4 +1,4 @@
-name: Food Guide – approved poll 2 Jan 06:10
+name: Food Guide – all approved January–March polls
 on:
   push:
     branches: [food-native-poll-20261226]
@@ -11,32 +11,24 @@ jobs:
   test:
     if: github.event_name == 'push' && github.ref == 'refs/heads/food-native-poll-20261226' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Schedule the approved native poll in Food Guide only
+      - name: Schedule approved native polls in Food Guide only
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
         run: |
           python3 - <<'PY'
-          import asyncio, inspect, os, uuid
-          from datetime import datetime,timedelta,timezone
+          import asyncio, inspect, os, json
+          from datetime import datetime, timezone
           from telethon import TelegramClient, functions, types
           from telethon.sessions import StringSession
+          DATA=json.loads("[{\"date\":\"2027-01-02\",\"q\":\"🍏 Что вам хотелось бы изменить в своём питании в новом году?\",\"opts\":[\"🥦 Есть больше овощей\",\"🍲 Чаще готовить дома\",\"🍰 Есть меньше сладкого\",\"🥗 Пробовать новые продукты и рецепты\",\"🕰 Питаться более регулярно\",\"😊 Меня всё устраивает\"]},{\"date\":\"2027-01-09\",\"q\":\"Что вы обычно едите на завтрак?\",\"opts\":[\"🍳 Яйца\",\"🥣 Кашу\",\"🥐 Бутерброды или выпечку\",\"🍓 Йогурт с фруктами\",\"☕ Только кофе\",\"🙃 Не завтракаю\"]},{\"date\":\"2027-01-16\",\"q\":\"Какие блюда из детства вы готовите до сих пор?\",\"opts\":[\"🥞 Блины\",\"🥟 Вареники или пельмени\",\"🍲 Супы\",\"🥔 Картофельные блюда\",\"🍰 Домашнюю выпечку\",\"🥗 Семейные салаты\"]},{\"date\":\"2027-01-23\",\"q\":\"🌿 Какой вкус делает обычное блюдо особенным?\",\"opts\":[\"🧄 Чеснок и зелень\",\"🌶 Остренькое\",\"🍋 Лёгкая кислинка\",\"🍯 Сладкие нотки\",\"🧀 Сырный вкус\",\"🍄 Насыщенный грибной вкус\"]},{\"date\":\"2027-01-30\",\"q\":\"Какие темы о питании вам интересны больше всего?\",\"opts\":[\"🥬 Ферментация\",\"🥗 Сбалансированное питание\",\"🌿 Растительная кухня\",\"🍳 Простые рецепты\",\"🛒 Выбор продуктов\",\"🌍 Кухни мира\"]},{\"date\":\"2027-02-04\",\"q\":\"Что вы предпочитаете готовить сами?\",\"opts\":[\"🍞 Хлеб\",\"🥬 Квашеные овощи\",\"🥛 Йогурт\",\"🍅 Соусы\",\"🍰 Десерты\",\"🛒 Обычно покупаю готовое\"]},{\"date\":\"2027-02-11\",\"q\":\"Что вам сложнее всего при приготовлении блюд без мяса?\",\"opts\":[\"🍲 Придумать сытное блюдо\",\"🌶 Подобрать специи\",\"🛒 Найти продукты\",\"⏰ Найти время\",\"👨‍👩‍👧 Угодить семье\",\"😋 Ничего сложного\"]},{\"date\":\"2027-02-20\",\"q\":\"Какие продукты азиатской кухни вы уже пробовали?\",\"opts\":[\"🍜 Мисо\",\"🌶 Кимчи\",\"🥢 Тофу\",\"🍄 Шиитаке\",\"🍚 Темпе\",\"🤔 Пока ничего\"]},{\"date\":\"2027-02-25\",\"q\":\"Какие новые вкусы вам хотелось бы открыть?\",\"opts\":[\"🇮🇳 Индийскую кухню\",\"🇯🇵 Японскую\",\"🇰🇷 Корейскую\",\"🇹🇷 Турецкую\",\"🇪🇹 Эфиопскую\",\"🌍 Люблю пробовать всё\"]},{\"date\":\"2027-03-06\",\"q\":\"Какие овощи чаще всего бывают на вашем столе?\",\"opts\":[\"🍅 Томаты\",\"🥕 Морковь\",\"🥦 Брокколи\",\"🥔 Картофель\",\"🥒 Огурцы\",\"🫑 Сладкий перец\"]},{\"date\":\"2027-03-11\",\"q\":\"Как вы разнообразите домашнее меню?\",\"opts\":[\"🌶 Новые специи\",\"📖 Новые рецепты\",\"🥦 Сезонные овощи\",\"🌍 Кухни мира\",\"🍲 Возвращаюсь к забытым блюдам\",\"😊 Люблю привычное\"]},{\"date\":\"2027-03-20\",\"q\":\"Что для вас означает осознанное питание?\",\"opts\":[\"🍎 Слушать свой организм\",\"🛒 Выбирать продукты осмысленно\",\"🕰 Есть без спешки\",\"🌱 Заботиться о природе\",\"🍽 Наслаждаться едой\",\"🤔 Пока не задумывался\"]},{\"date\":\"2027-03-25\",\"q\":\"Что делает совместную трапезу особенной?\",\"opts\":[\"🍲 Вкусная еда\",\"❤️ Хорошая компания\",\"💬 Разговоры\",\"🌷 Атмосфера\",\"👩‍🍳 Возможность готовить вместе\"]}]")
           async def main():
               client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
-              marker='🍏 Что вам хотелось бы изменить в своём питании в новом году?'
-              target=datetime(2027,1,2,5,10,0,tzinfo=timezone.utc)
-              assert target>datetime.now(timezone.utc), 'Approved time elapsed; do not send late'
-              chan=None
-              async def queue():
-                  return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
-              def question(msg):
-                  q=getattr(getattr(getattr(msg,'media',None),'poll',None),'question',None)
-                  return getattr(q,'text',q)
               try:
                   await client.connect()
                   assert await client.is_user_authorized()
@@ -47,28 +39,46 @@ jobs:
                   rights=await client.get_permissions(dest,'me')
                   assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False))
                   fields=inspect.signature(types.Poll).parameters
-                  print('POLL SUPPORTED FLAGS',list(fields))
                   assert 'multiple_choice' in fields and 'public_voters' in fields
-                  opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(["🥦 Есть больше овощей","🍲 Чаще готовить дома","🍰 Есть меньше сладкого","🥗 Пробовать новые продукты и рецепты","🕰 Питаться более регулярно","😊 Меня всё устраивает"])],'multiple_choice':True,'public_voters':False}
-                  if 'hash' in fields: opts['hash']=0
-                  if 'revoting_disabled' in fields: opts['revoting_disabled']=False
-                  if 'shuffle_answers' in fields: opts['shuffle_answers']=True
-                  poll=types.Poll(**opts)
-                  media=types.InputMediaPoll(poll=poll)
-                  assert not any(question(m)==marker for m in await queue()), 'Poll already scheduled'
-                  assert not any(question(m)==marker for m in await client.get_messages(chan,limit=200)), 'Poll already published'
-                  await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',schedule_date=target,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
-                  matches=[m for m in await queue() if question(m)==marker]
-                  assert len(matches)==1
-                  assert matches[0].date==target
-                  result=matches[0].media.poll
-                  assert result.multiple_choice and not result.public_voters and len(result.answers)==6
-                  assert sorted(a.text.text for a in result.answers)==sorted(["🥦 Есть больше овощей","🍲 Чаще готовить дома","🍰 Есть меньше сладкого","🥗 Пробовать новые продукты и рецепты","🕰 Питаться более регулярно","😊 Меня всё устраивает"])
-                  assert not getattr(result,'revoting_disabled',False)
-                  if 'shuffle_answers' in fields: assert result.shuffle_answers
-                  print('FOOD NATIVE SCHEDULED POLL PASS',matches[0].id,'multiple=true anonymous=true revoting allowed; shuffle supported', 'shuffle_answers' in fields)
+                  async def queue():
+                      return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  def question(msg):
+                      q=getattr(getattr(getattr(msg,'media',None),'poll',None),'question',None)
+                      return getattr(q,'text',q)
+                  def verify(msg,p,target):
+                      assert msg.date==target, 'Incorrect date'
+                      result=msg.media.poll
+                      assert result.multiple_choice and not result.public_voters
+                      assert sorted(a.text.text for a in result.answers)==sorted(p['opts'])
+                      assert not getattr(result,'revoting_disabled',False)
+                      if 'shuffle_answers' in fields: assert result.shuffle_answers
+                  published=await client.get_messages(chan,limit=200)
+                  for p in DATA:
+                      marker=p['q']
+                      target=datetime.fromisoformat(p['date']+'T05:10:00+00:00')
+                      assert target>datetime.now(timezone.utc), 'Approved time elapsed'
+                      assert not any(question(m)==marker for m in published), 'Already published; no duplicate'
+                      current=await queue()
+                      matches=[m for m in current if question(m)==marker]
+                      if matches:
+                          assert len(matches)==1
+                          verify(matches[0],p,target)
+                          print('FOOD NATIVE SCHEDULED POLL PASS',p['date'],matches[0].id,'already present',flush=True)
+                          continue
+                      assert not any(m.date==target for m in current), 'Existing message at exact slot '+p['date']
+                      opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(p['opts'])],'multiple_choice':True,'public_voters':False}
+                      if 'hash' in fields: opts['hash']=0
+                      if 'revoting_disabled' in fields: opts['revoting_disabled']=False
+                      if 'shuffle_answers' in fields: opts['shuffle_answers']=True
+                      media=types.InputMediaPoll(poll=types.Poll(**opts))
+                      await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',schedule_date=target,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
+                      matches=[m for m in await queue() if question(m)==marker]
+                      assert len(matches)==1
+                      verify(matches[0],p,target)
+                      print('FOOD NATIVE SCHEDULED POLL PASS',p['date'],matches[0].id,'new',flush=True)
+                      await asyncio.sleep(2)
+                  print('ALL APPROVED POLLS VERIFIED',len(DATA),flush=True)
               finally:
                   await client.disconnect()
           asyncio.run(main())
-          
           PY
