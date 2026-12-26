@@ -1,4 +1,4 @@
-name: Audit and correct HORIZONT scheduled post format
+name: Final HORIZONT verification with donations and cover match
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m pip install -r requirements.txt
+      - run: python3 -m pip install -r requirements.txt Pillow
       - name: Set two full-width rows in this isolated job only
         run: |
           python3 - <<'PY'
@@ -71,7 +71,7 @@ jobs:
               new=t.replace('—','–')
               if rid in ('13','12'):
                   new=new.replace('Будем рады встрече! 🌸','❤️ – приду!')
-              elif rid in CTAS:
+              elif rid in CTAS and CTAS[rid] not in new:
                   cta=CTAS[rid]
                   if SIG in new:
                       new=new.replace(SIG,cta+'\n\n'+SIG,1)
@@ -89,8 +89,54 @@ jobs:
               new=re.sub(r'(?m)^ *Люди • (?:Возможности • Идеи|Можливості • Ідеї)$','      '+SLOGAN,new)
               # ensure blank line between signature and link block
               new=re.sub(r'(?m)('+re.escape(SLOGAN)+r')\n(Берлин на ладони|Берлін на долоні)',r'\1\n\n\2',new)
+              donation='Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.'
+              if '🎟 Участие бесплатное. '+donation in new:
+                  new=new.replace('🎟 Участие бесплатное. '+donation,'🎟 Участие бесплатное.\n      '+donation)
+              elif '💶 Участие бесплатное в рамках проекта HORIZONT' in new:
+                  new=new.replace('💶 Участие бесплатное в рамках проекта HORIZONT','🎟 Участие бесплатное.\n      '+donation)
+              elif rid=='7' and 'Добровільний внесок' not in new:
+                  new=new.replace('🎟 Безкоштовно','🎟 Участь безкоштовна.\n      Добровільний внесок на розвиток ферайну HORIZONT вітається.')
               if UNITS(new)>1024:
                   new=new.replace('Также обсудим расписание будущих занятий и сформируем учебную группу.','Обсудим расписание и сформируем учебную группу.')
+                  new=new.replace('Это возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и понять, интересно ли вам дальнейшее обучение.')
+                  new=new.replace('Вместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.','С аналитиком-прогнозистом Софией Пепениной познакомимся с китайской метафизикой, её школами и направлениями.')
+              # Enforce body, bilingual tags, reaction, signature in that order.
+              tags={
+                  '1':'#Берлин #НовыйГод\n#Berlin #Silvester',
+                  '13':'#Берлин #Метафизика\n#Berlin #Metaphysik',
+                  '12':'#Берлин #Метафизика\n#Berlin #Metaphysik',
+                  '6':'#Берлин #НовыйГод\n#Berlin #Neujahr',
+                  '7':'#Берлін #Психологія\n#Berlin #Psychologie',
+                  '14':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '2':'#Берлин #Знакомства\n#Berlin #Nachbarschaft',
+                  '9':'#Берлин #Психология\n#Berlin #Psychologie',
+                  '10':'#Берлин #Образование\n#Berlin #Bildung',
+                  '11':'#Берлин #Волонтёрство\n#Berlin #Ehrenamt',
+                  '15':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '16':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '17':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '18':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '19':'#Берлин #Общение\n#Berlin #Begegnung',
+                  '20':'#Берлин #Знакомства\n#Berlin #Nachbarschaft',
+                  '21':'#Берлин #ИтогиГода\n#Berlin #Vereinsleben',
+                  '22':'#Берлин #Образование\n#Berlin #Bildung'}
+              cta=CTAS.get(rid,{'13':'❤️ – приду!','12':'❤️ – приду!','10':'Ставьте сердечко, если вы хотели бы продолжить занятия вместе с нами. ❤️','21':'❤️ – если вы были с нами в этом году'}.get(rid,'❤️ – до встречи!'))
+              body,footer=new.split(SIG,1)
+              body=body.replace(cta,'')
+              body=re.sub(r'(?m)^#[^\n]*\n?','',body)
+              body=re.sub(r'\n{3,}','\n\n',body).strip()
+              new=body+'\n\n'+tags[rid]+'\n\n'+cta+'\n\n'+SIG+footer
+              if UNITS(new)>1024:
+                  new=new.replace('Также обсудим расписание будущих занятий и сформируем учебную группу.','Обсудим расписание и сформируем учебную группу.')
+                  new=new.replace('Это возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и обсудить дальнейшее обучение.')
+                  new=new.replace('Вместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.','С аналитиком-прогнозистом Софией Пепениной познакомимся с китайской метафизикой, её школами и направлениями.')
+              if UNITS(new)>1024 and rid=='14':
+                  new=new.replace('Темы встреч объявим отдельно. Приходите! ❤️','Темы встреч объявим отдельно.')
+              if UNITS(new)>1024 and rid=='14':
+                  new=new.replace('Иногда хочется просто поговорить. О жизни, о том, что радует или тревожит, о книгах, отношениях и обо всём на свете.','Иногда хочется просто поговорить. О жизни, книгах, отношениях и обо всём на свете.')
+              if UNITS(new)>1024 and rid in ('13','12'):
+                  new=new.replace('Можно задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и обсудить дальнейшее обучение.')
+                  new=new.replace('Вступительная лекция школы восточных учений Enoya','Вступительная лекция школы Enoya')
               assert UNITS(new)<=1024,(rid,UNITS(new))
               # Preserve old explicit formatting and links via matching blocks, even when prior text is shifted.
               matcher=difflib.SequenceMatcher(None,t,new,autojunk=False)
@@ -119,7 +165,7 @@ jobs:
                   if idx<0:return
                   a=UNITS(new[:idx]);n=UNITS(label)
                   found=[e for e in es if isinstance(e,(types.MessageEntityTextUrl,types.MessageEntityUrl)) and e.offset<a+n and a<e.offset+e.length]
-                  if found and not replace:return
+                  if found and not replace and any(isinstance(e,types.MessageEntityTextUrl) for e in found):return
                   if found:
                       for e in found:es.remove(e)
                   es.append(types.MessageEntityTextUrl(offset=a,length=n,url=url))
@@ -151,8 +197,10 @@ jobs:
                   async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
                   initial=await queue()
                   print('QUEUE IDs',[(m.id,m.date.astimezone(TZ).isoformat(),bool(m.photo),bool(m.poll)) for m in initial],flush=True)
-                  for n,row in EXPECTED:
+                  for n,original in EXPECTED:
+                      row=read(n)
                       rid=row[0]
+                      assert row[0:3]==original[0:3] and row[4]==original[4] and row[5]=='Запланировано' and row[10:14]==original[10:14], 'row identity changed'
                       try:
                           assert read(n)==row,'sheet changed'
                           old_id=int(row[6])
@@ -163,25 +211,56 @@ jobs:
                           pairs=((row[10],row[11]),(row[12],row[13]))
                           assert all(a and u and url_sig(u) for a,u in pairs)
                           txt,entities=rewrite(old,rid)
-                          assert not any(m.id!=old_id and (m.message or '')==txt for m in await queue()),'new text already exists'
-                          photo_url=row[8]
-                          if rid=='2':photo_url='https://drive.google.com/file/d/1Lf29WLzn7JUql2ASwSV6wJSJw7jCuMZm/view'
-                          # Use original existing image bytes, except confirmed incorrect Jan 12 cover.
-                          if rid=='2':
-                              photo=find_photo_by_url(photo_url);assert photo and photo.getvalue()
-                          else:
-                              raw=await user.download_media(old,bytes);assert raw
-                              photo=io.BytesIO(raw);photo.name='cover.jpg'
+                          assert not any(m.id!=old_id and (m.message or '')==txt and m.date==when for m in await queue()),'new text already exists'
+                          photo_url=original[8]
+                          from PIL import Image,ImageChops,ImageStat
+                          photo=find_photo_by_url(photo_url);assert photo and photo.getvalue()
+                          raw=await user.download_media(old,bytes);assert raw
+                          def norm(buf):
+                              return Image.open(io.BytesIO(buf)).convert('RGB').resize((256,256))
+                          def diff(a,b):
+                              d=ImageChops.difference(norm(a),norm(b))
+                              return sum(ImageStat.Stat(d).mean)/3
+                          delta=diff(raw,photo.getvalue())
+                          print('COVER COMPARISON',rid,round(delta,2),flush=True)
+                          def write_rich(text,ents,newid,url):
+                              marks={0,UNITS(text)}
+                              for e in ents:
+                                  if isinstance(e,(types.MessageEntityBold,types.MessageEntityItalic,types.MessageEntityTextUrl,types.MessageEntityUnderline,types.MessageEntityStrike)):
+                                      marks.update([e.offset,e.offset+e.length])
+                              runs=[]
+                              for start in sorted(marks)[:-1]:
+                                  fmt={}
+                                  for e in ents:
+                                      if e.offset<=start<e.offset+e.length:
+                                          if isinstance(e,types.MessageEntityBold):fmt['bold']=True
+                                          elif isinstance(e,types.MessageEntityItalic):fmt['italic']=True
+                                          elif isinstance(e,types.MessageEntityUnderline):fmt['underline']=True
+                                          elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
+                                          elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
+                                  runs.append({'startIndex':start,'format':fmt})
+                              sheet.update(range_name=f'G{n}',values=[[str(newid)]],value_input_option='RAW')
+                              sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':text},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}}]})
+                              if row[8]!=url:sheet.update(range_name=f'I{n}',values=[[url]],value_input_option='RAW')
+                          if txt==old.message and sig(old.entities)==sig(entities) and markup_matches(old,pairs) and delta<7 and row[8]==photo_url:
+                              write_rich(txt,entities,old_id,photo_url)
+                              print('VERIFIED UNCHANGED',rid,old_id,flush=True)
+                              continue
+                          photo.seek(0)
                           msg=await send_inline_photo(user,chan,txt,photo,when,entities,pairs,lambda:read(n)==row,sig)
                           scheduled=await queue()
                           new=next(m for m in scheduled if m.id==msg.id)
                           assert any(m.id==old_id for m in scheduled)
                           assert new.date==when and new.photo and new.via_bot_id==bot_entity.id and new.message==txt and sig(new.entities)==sig(entities) and markup_matches(new,pairs)
                           assert read(n)==row
+                          actual_photo=await user.download_media(new,bytes)
+                          if diff(actual_photo,photo.getvalue())>=7:
+                              await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[new.id]))
+                              raise RuntimeError('replacement cover does not match approved original; previous kept')
                           await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
-                          final=await queue();assert not any(m.id==old_id for m in final) and len([m for m in final if m.message==txt])==1
+                          final=await queue();assert not any(m.id==old_id for m in final) and len([m for m in final if m.message==txt and m.date==when])==1
                           newrow=row[:];newrow[3]=txt;newrow[6]=str(new.id);newrow[8]=photo_url
-                          sheet.update(range_name=f'D{n}:I{n}',values=[newrow[3:9]],value_input_option='RAW')
+                          write_rich(txt,entities,new.id,photo_url)
                           assert read(n)==newrow
                           print('VERIFIED',rid,old_id,new.id,when.isoformat(),'UTF16',UNITS(txt),'two buttons, italic, CTA, links, cover',flush=True)
                           await asyncio.sleep(10)
