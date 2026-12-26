@@ -1,4 +1,4 @@
-name: HORIZONT approved meeting contacts and trainer links
+name: HORIZONT approved calendar emoji
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -32,7 +32,7 @@ jobs:
           p.write_text(s)
           PY
           python3 -m py_compile inline_buttons.py
-      - name: Add approved organizer contact and trainer link and time
+      - name: Replace misleading calendar emoji only
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -60,46 +60,31 @@ jobs:
           UNITS=lambda s:len(s.encode('utf-16-le'))//2
           def sig(es):
               return sorted((type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl'))
-          ROWS={9:'9',12:'15',13:'16',14:'17',15:'18',16:'19'}
+          ROWS={2:'1',3:'13',5:'7',6:'12',7:'14',8:'2',9:'9',12:'15',13:'16',14:'17',15:'18',16:'19'}
           def rewrite(old,rid,row):
               t=old.message
-              if rid=='9':
-                  assert t.count('15:00–20:00')==1
-                  t=t.replace('15:00–20:00','15:30–20:30',1)
-                  before='Программа и регистрация\n🔗 Подробнее и регистрация на сайте www.myBERLIN.online'
-                  after='🔗 Подробнее о мероприятии на сайте www.myBERLIN.online\n🔗 Регистрация и покупка билетов на сайте gadecky.kod-lichtblick.de'
-                  assert t.count(before)==1
-                  a=t.index(before);b=a+len(before)
-                  start,end=UNITS(t[:a]),UNITS(t[:b]);delta=UNITS(after)-(end-start)
-                  es=[]
-                  for e in old.entities or []:
-                      e=copy.copy(e)
-                      if e.offset+e.length<=start:es.append(e)
-                      elif e.offset>=end:
-                          e.offset+=delta;es.append(e)
-                      else:assert e.offset>=start and e.offset+e.length<=end
-                  for label,url in [('www.myBERLIN.online','https://myberlin.online/?event=H-20270123-0042'),('gadecky.kod-lichtblick.de','https://gadecky.kod-lichtblick.de/zapis.php')]:
-                      es.append(types.MessageEntityTextUrl(offset=start+UNITS(after[:after.index(label)]),length=UNITS(label),url=url))
-                  es.sort(key=lambda e:(e.offset,-e.length))
-                  new=t[:a]+after+t[b:]
-                  assert UNITS(new)<=1024
-                  return new,es
-              marker='🔗 Подробнее и регистрация на сайте www.myBERLIN.online'
-              assert t.count(marker)==1 and '💬 Остались вопросы?' not in t
-              pos=t.index(marker)+len(marker)
-              assert t[pos:pos+2]=='\n\n'
-              line='\n💬 Остались вопросы? – напишите Дмитрию'
-              start=UNITS(t[:pos]);delta=UNITS(line)
-              es=[copy.copy(e) for e in old.entities or []]
-              for e in es:
-                  if e.offset>=start:e.offset+=delta
-                  else:assert e.offset+e.length<=start
-              name='Дмитрию'
-              es.append(types.MessageEntityTextUrl(offset=start+UNITS(line[:line.index(name)]),length=UNITS(name),url='https://t.me/Dimitri_aus_Berlin'))
-              es.sort(key=lambda e:(e.offset,-e.length))
-              new=t[:pos]+line+t[pos:]
-              assert UNITS(new)<=1024
-              assert new.count(name)==1
+              matches=list(re.finditer(r'📅|📆|🗓️?',t))
+              assert matches
+              edits=[]
+              for m in matches:
+                  marker='🔗' if t[m.end():].lstrip().startswith(('Календарь мероприятий','Календар заходів')) else '🗒️'
+                  edits.append((UNITS(t[:m.start()]),UNITS(t[:m.end()]),UNITS(marker),m.start(),m.end(),marker))
+              def translate(pos):
+                  offset=0
+                  for a,b,n,_,__,___ in edits:
+                      if pos>=b:offset+=n-(b-a)
+                      elif pos<=a:break
+                      else:raise RuntimeError('entity splits calendar emoji')
+                  return pos+offset
+              es=[]
+              for e in old.entities or []:
+                  e=copy.copy(e)
+                  beg,end=translate(e.offset),translate(e.offset+e.length)
+                  e.offset,e.length=beg,end-beg
+                  es.append(e)
+              new=t
+              for a,b,n,s,e,m in reversed(edits):new=new[:s]+m+new[e:]
+              assert UNITS(new)<=1024 and not re.search(r'📅|📆|🗓',new)
               return new,es
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
