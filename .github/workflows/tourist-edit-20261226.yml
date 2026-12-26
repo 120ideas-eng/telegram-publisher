@@ -1,4 +1,4 @@
-name: Tourist scheduled post corrections 2026-12-26
+name: Tourist authorized replacement 2026-12-26
 on:
   push:
     branches: [tourist-edit-20261226]
@@ -10,31 +10,34 @@ concurrency:
 jobs:
   edit:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt pillow
       - name: Verify and apply approved changes
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: ${{ secrets.PUBLISHER_INLINE_BOT_USERNAME }}
         run: |
           python - <<'PY'
-          import asyncio, os,json,re,copy,difflib
+          import asyncio, os,json,re,copy,difflib,io,uuid
+          from PIL import Image,ImageChops,ImageStat
           from collections import Counter
           from urllib.parse import urlsplit
           from zoneinfo import ZoneInfo
           import gspread,requests
           from google.oauth2.service_account import Credentials
-          from telethon import TelegramClient,types,functions
+          from telethon import TelegramClient,types,functions,Button,events
           from telethon.sessions import StringSession
           from publisher_safety import parse_schedule
-          from inline_buttons import url_sig
+          from inline_buttons import url_sig,bot_settings
           TZ=ZoneInfo('Europe/Berlin')
           P=json.loads("[{\"n\":2,\"rid\":\"3\",\"old_id\":343,\"date\":\"01.01.2027\",\"time\":\"10:10:00\",\"old\":\"🥂 С Новым 2027 годом!\\n\\nВ Берлине столько интересного, что даже после многих лет жизни здесь можно свернуть за угол и обнаружить совершенно незнакомое место.\\n\\nЖелаем вам в новом году больше маленьких и больших путешествий, неожиданных открытий, красивых фотографий и людей, с которыми хочется разделить эти впечатления.\\n\\nДо встречи на новых маршрутах! ❤️\\n\\n🗺️ @Берлинские экскурсии\\n🗺️ @Дайджест от Горизонт'а\\n🗺️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🥂 С Новым 2027 годом!\\n\\nВ Берлине столько интересного, что даже после многих лет жизни здесь можно свернуть за угол и обнаружить совершенно незнакомое место.\\n\\nЖелаем вам в новом году больше маленьких и больших путешествий, неожиданных открытий, красивых фотографий и людей, с которыми хочется разделить эти впечатления.\\n\\nДо встречи на новых маршрутах! ❤️\\n\\n#Путешествия #Прогулки\\n#Reisen #Spaziergänge\\n\\n❤️ – за новые открытия!\\n\\n🗺️ @Берлинские экскурсии\\n🗺️ @Дайджест от Горизонт'а\\n🗺️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/662\"],[\"3 января: Как найти в себе ресурс\",\"https://myberlin.online/?event=H-20270103-0048\"]],\"cover\":\"https://drive.google.com/file/d/1N0I8gNALrG8F1Yy4u5P-YNrPd98FzQ5H/view\"},{\"n\":3,\"rid\":\"2\",\"old_id\":344,\"date\":\"08.01.2027\",\"time\":\"10:10:00\",\"old\":\"🦚 Начать 2027 год на Павлиньем острове\\n\\nВ Берлине есть остров, где можно гулять среди старых дубов, встретить павлинов и увидеть белоснежный замок с двумя башнями. Причём замок специально построили так, чтобы он напоминал старинные руины, хотя в 1794 году был совершенно новым.\\n\\nPfaueninsel – часть Всемирного наследия ЮНЕСКО. Попасть туда можно только на пароме, который ходит даже зимой.\\n\\n📅 В ноябре–феврале – ежедневно с 10:00 до 16:00 (кроме 1 января).\\nПоследний рейс на остров – в 15:15.\\n\\n🎟 6 € (льготный – 5 €), семейный билет – 13 € (2 взрослых и до 4 детей).\\n\\n📍 Pfaueninselchaussee, 14109 Berlin. Остановка Pfaueninsel.\\n\\nЗимой замок можно увидеть снаружи, а вот для прогулки по острову достаточно тёплой одежды и удобной обуви.\\n\\nЧасы работы и билеты\\n\\nА вы уже бывали на Павлиньем острове? 👍 – да, 👀 – ещё нет.\\n\\n✈️ @Берлинские экскурсии\\n✈️ @Дайджест от Горизонт'а\\n✈️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🦚 Начать 2027 год на Павлиньем острове\\n\\nВ Берлине есть остров, где можно гулять среди старых дубов, встретить павлинов и увидеть белоснежный замок с двумя башнями. Причём замок специально построили так, чтобы он напоминал старинные руины, хотя в 1794 году был совершенно новым.\\n\\nPfaueninsel – часть Всемирного наследия ЮНЕСКО. Попасть туда можно только на пароме, который ходит даже зимой.\\n\\n🗒️ В ноябре–феврале – ежедневно с 10:00 до 16:00 (кроме 1 января).\\nПоследний рейс на остров – в 15:15.\\n\\n🎟 6 € (льготный – 5 €), семейный билет – 13 € (2 взрослых и до 4 детей).\\n\\n📍 Pfaueninselchaussee, 14109 Berlin. Остановка Pfaueninsel.\\n\\nЗимой замок можно увидеть снаружи, а вот для прогулки по острову достаточно тёплой одежды и удобной обуви.\\n\\nЧасы работы и билеты\\n\\n#Острова #Природа\\n#Inseln #Natur\\n\\nА вы уже бывали на Павлиньем острове? 👍 – да, 👀 – ещё нет.\\n\\n🦚 @Берлинские экскурсии\\n🦚 @Дайджест от Горизонт'а\\n🦚 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2029\"],[\"10 января: Тайны китайской метафизики\",\"https://myberlin.online/?event=H-20270110-0049\"]],\"cover\":\"https://drive.google.com/file/d/1kTy4BUGsRuy3z6K_SaNsUtWk1PeDzEu4/view\"},{\"n\":4,\"rid\":\"4\",\"old_id\":352,\"date\":\"15.1.2027\",\"time\":\"10:10:00\",\"old\":\"🏛️ Музей, в котором можно заглянуть под кожу\\n\\nНа территории берлинской клиники Charité скрывается необычный музей истории медицины. Здесь можно увидеть историческую больничную палату, анатомические модели и коллекцию знаменитого врача Рудольфа Вирхова.\\n\\nПостоянная выставка рассказывает о трёх столетиях медицины: как изучали человеческое тело, ставили диагнозы и лечили пациентов.\\n\\nУчтите: среди экспонатов есть настоящие анатомические препараты. Музей не для самых впечатлительных.\\n\\n🕐 Вт, чт, пт, вс – 10:00–17:00; ср, сб – 10:00–19:00. Пн закрыто.\\n🎟 10 €, льготный – 5 €.\\n📍 Virchowweg 17, 10117 Berlin. Вход на территорию Charité со стороны Alexanderufer.\\n\\nПодробности и билеты | Постоянная выставка\\n\\nА вы бы пошли в такой музей? 👀\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏛️ Музей, в котором можно заглянуть под кожу\\n\\nНа территории берлинской клиники Charité скрывается необычный музей истории медицины. Здесь можно увидеть историческую больничную палату, анатомические модели и коллекцию знаменитого врача Рудольфа Вирхова.\\n\\nПостоянная выставка рассказывает о трёх столетиях медицины: как изучали человеческое тело, ставили диагнозы и лечили пациентов.\\n\\nУчтите: среди экспонатов есть настоящие анатомические препараты. Музей не для самых впечатлительных.\\n\\n🕐 Вт, чт, пт, вс – 10:00–17:00; ср, сб – 10:00–19:00. Пн закрыто.\\n🎟 10 €, льготный – 5 €.\\n📍 Virchowweg 17, 10117 Berlin. Вход на территорию Charité со стороны Alexanderufer.\\n\\nПодробности и билеты | Постоянная выставка\\n\\n#ИсторияМедицины #Музеи\\n#Medizingeschichte #Museen\\n\\nА вы бы пошли в такой музей? 👀 – хочу посмотреть!\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2765\"],[\"23 января: Внутренняя опора\",\"https://myberlin.online/?event=H-20270123-0042\"]],\"cover\":\"https://drive.google.com/file/d/15_azxhxV_a_7EvuRjTuK-xz_ELbCdBd4/view\"},{\"n\":5,\"rid\":\"5\",\"old_id\":346,\"date\":\"22.01.2027\",\"time\":\"10:10:00\",\"old\":\"🕰 Музей, в котором обычные вещи становятся экспонатами\\n\\nЧто общего у старых упаковок, бытовых приборов и посуды? В берлинском Museum der Dinge через обыденные предметы рассказывают историю дизайна и промышленного производства. Можно разглядывать знакомые вещи и сравнивать, как менялись их форма, материалы и назначение.\\n\\n📍 Leipziger Straße 54, 10117 Berlin\\n📅 Четверг–понедельник, 12:00–19:00\\n💶 Вход 6 €, льготный 4 €, до 18 лет включительно бесплатно.\\n🔗 Часы и билеты\\n\\nСохраните это место для следующей прогулки! ❤️\\n\\n🕰 @Берлинские экскурсии\\n🕰 @Дайджест от Горизонт'а\\n🕰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🕰 Музей, в котором обычные вещи становятся экспонатами\\n\\nЧто общего у старых упаковок, бытовых приборов и посуды? В берлинском Museum der Dinge через обыденные предметы рассказывают историю дизайна и промышленного производства. Можно разглядывать знакомые вещи и сравнивать, как менялись их форма, материалы и назначение.\\n\\n📍 Leipziger Straße 54, 10117 Berlin\\n🗒️ Четверг–понедельник, 12:00–19:00\\n💶 Вход 6 €, льготный 4 €, до 18 лет включительно бесплатно.\\n🔗 Часы и билеты\\n\\n#Дизайн #Музеи\\n#Design #Museen\\n\\n❤️ – сохраню для следующей прогулки!\\n\\n🕰 @Берлинские экскурсии\\n🕰 @Дайджест от Горизонт'а\\n🕰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/1504\"],[\"Блошиные рынки Берлина\",\"https://myberlin.online/shopping/flohmarkt\"]],\"cover\":\"https://drive.google.com/file/d/1ywOZ7JCEjiqb9YDW3rBWW4DenAzxw4Pl/view\"},{\"n\":6,\"rid\":\"6\",\"old_id\":347,\"date\":\"29.01.2027\",\"time\":\"10:10:00\",\"old\":\"🏛️ Маленькая античность напротив дворца Шарлоттенбург\\n\\nПредставьте, что за одну прогулку можно увидеть скульптуры Древней Греции и Рима, не выезжая из Берлина.\\n\\nВ Abguss-Sammlung Antiker Plastik хранится около 2 100 гипсовых копий античных скульптур. Их коллекция помогает рассмотреть произведения, оригиналы которых находятся в музеях разных стран. Это не просто выставка, а учебное собрание Свободного университета Берлина.\\n\\n📍 Schloßstraße 69b, 14059 Berlin\\n🕐 Чт–вс 14:00–17:00.\\n💶 Вход бесплатный.\\n\\nЧасы работы | О коллекции\\n\\nСохраните себе это место для прогулки по Шарлоттенбургу! ❤️\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏛️ Маленькая античность напротив дворца Шарлоттенбург\\n\\nПредставьте, что за одну прогулку можно увидеть скульптуры Древней Греции и Рима, не выезжая из Берлина.\\n\\nВ Abguss-Sammlung Antiker Plastik хранится около 2 100 гипсовых копий античных скульптур. Их коллекция помогает рассмотреть произведения, оригиналы которых находятся в музеях разных стран. Это не просто выставка, а учебное собрание Свободного университета Берлина.\\n\\n📍 Schloßstraße 69b, 14059 Berlin\\n🕐 Чт–вс 14:00–17:00.\\n💶 Вход бесплатный.\\n\\nЧасы работы | О коллекции\\n\\n#Античность #Скульптура\\n#Antike #Skulptur\\n\\n❤️ – сохраню для прогулки по Шарлоттенбургу!\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2225\"],[\"Мэр Берлина: кто управляет городом\",\"https://myberlin.online/berlin-life/berlin-regierender-buergermeister\"]],\"cover\":\"https://drive.google.com/file/d/1nuh-ZFMCiczgqTr3DdQEpMljkviGzMQ9/view\"},{\"n\":7,\"rid\":\"7\",\"old_id\":348,\"date\":\"05.02.2027\",\"time\":\"10:10:00\",\"old\":\"🧹 Берлинская мастерская, где спасали людей\\n\\nРядом с Хакскими дворами находится маленький музей Otto Weidt, который легко не заметить, гуляя по Митте.\\n\\nВо время нацистского режима здесь производили щётки и мётлы. Владелец мастерской Отто Вайдт нанимал преимущественно незрячих и глухих еврейских работников и старался защитить их от преследований. В музее сохранились помещения мастерской, документы и личные истории.\\n\\n📍 Rosenthaler Straße 39, 10178 Berlin.\\n🕐 Пн–пт 09:00–18:00, сб–вс 10:00–18:00.\\n💶 Вход бесплатный.\\n\\nПосещение музея\\n\\nМесто небольшое, но история, которую оно хранит, надолго остаётся в памяти.\\n\\n🧹 @Берлинские экскурсии\\n🧹 @Дайджест от Горизонт'а\\n🧹 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🧹 Берлинская мастерская, где спасали людей\\n\\nРядом с Хакскими дворами находится маленький музей Otto Weidt, который легко не заметить, гуляя по Митте.\\n\\nВо время нацистского режима здесь производили щётки и мётлы. Владелец мастерской Отто Вайдт нанимал преимущественно незрячих и глухих еврейских работников и старался защитить их от преследований. В музее сохранились помещения мастерской, документы и личные истории.\\n\\n📍 Rosenthaler Straße 39, 10178 Berlin.\\n🕐 Пн–пт 09:00–18:00, сб–вс 10:00–18:00.\\n💶 Вход бесплатный.\\n\\nПосещение музея\\n\\nМесто небольшое, но история, которую оно хранит, надолго остаётся в памяти.\\n\\n#История #Музеи\\n#Geschichte #Museen\\n\\n❤️ – важно помнить эту историю.\\n\\n🧹 @Берлинские экскурсии\\n🧹 @Дайджест от Горизонт'а\\n🧹 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/1462\"],[\"Почему опасен Гёрлицер-парк\",\"https://myberlin.online/berlin-life/gorlitzer-park\"]],\"cover\":\"https://drive.google.com/file/d/1ZMomrlIwCaRqzkvrM5oAkzpAk_EUJCcw/view\"},{\"n\":8,\"rid\":\"8\",\"old_id\":349,\"date\":\"12.02.2027\",\"time\":\"10:10:00\",\"old\":\"🏰 Дворец в Берлине, который пережил три эпохи\\n\\nВ Панкове стоит Schloss Schönhausen. Здесь более полувека проводила лето прусская королева Елизавета Кристина. Позднее дворец использовался нацистскими властями для хранения конфискованных произведений искусства, а затем стал резиденцией президента ГДР.\\n\\nВнутри можно увидеть как интерьеры эпохи рококо, так и рабочий кабинет Вильгельма Пика. Два совершенно разных мира под одной крышей.\\n\\n📍 Tschaikowskistraße 1, 13156 Berlin-Pankow.\\n🕐 В феврале – сб и вс, 10:00–16:00; посещение с экскурсией на немецком.\\n🎟 9 €, льготный 6 €, семейный 19 €.\\n\\nЧасы работы и билеты\\n\\nСохраните идею для выходных! ❤️\\n\\n🏰 @Берлинские экскурсии\\n🏰 @Дайджест от Горизонт'а\\n🏰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏰 Дворец в Берлине, который пережил три эпохи\\n\\nВ Панкове стоит Schloss Schönhausen. Здесь более полувека проводила лето прусская королева Елизавета Кристина. Позднее дворец использовался нацистскими властями для хранения конфискованных произведений искусства, а затем стал резиденцией президента ГДР.\\n\\nВнутри можно увидеть как интерьеры эпохи рококо, так и рабочий кабинет Вильгельма Пика. Два совершенно разных мира под одной крышей.\\n\\n📍 Tschaikowskistraße 1, 13156 Berlin-Pankow.\\n🕐 В феврале – сб и вс, 10:00–16:00; посещение с экскурсией на немецком.\\n🎟 9 €, льготный 6 €, семейный 19 €.\\n\\nЧасы работы и билеты\\n\\n#Дворцы #История\\n#Schlösser #Geschichte\\n\\n❤️ – идея для выходных!\\n\\n🏰 @Берлинские экскурсии\\n🏰 @Дайджест от Горизонт'а\\n🏰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2203\"],[\"Бремен: город с живой историей\",\"https://myberlin.online/germany-life/bremen\"]],\"cover\":\"https://drive.google.com/file/d/1PYZUYksMSOJMYkRdxhrWHo-87bL65rw2/view\"},{\"n\":9,\"rid\":\"9\",\"old_id\":350,\"date\":\"19.02.2027\",\"time\":\"10:10:00\",\"old\":\"🌿 Кёрнерпарк: маленький уголок барокко в Нойкёльне\\n\\nСреди жилых домов Нойкёльна спрятался парк с балюстрадами, широкими лестницами и старинной оранжереей. В ней с 1983 года работает галерея современного искусства.\\n\\nДо 24 февраля здесь можно увидеть необычную выставку «Положение женщины в семье и обществе». В её основе – инсталляция трёх берлинских художниц 1973 года, которую тогда подвергли цензуре. Сегодня её сохранившиеся части вновь показаны вместе с работами современных художниц.\\n\\n📍 Schierker Straße 8, 12051 Berlin\\n🕐 Ежедневно 10:00–20:00\\n💶 Вход свободный\\n\\nПодробнее о выставке\\n\\nЗагляните в галерею до 24 февраля, а потом прогуляйтесь по парку. ❤️\\n\\n🌿 @Берлинские экскурсии\\n🌿 @Дайджест от Горизонт'а\\n🌿 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🌿 Кёрнерпарк: маленький уголок барокко в Нойкёльне\\n\\nСреди жилых домов Нойкёльна спрятался парк с балюстрадами, широкими лестницами и старинной оранжереей. В ней с 1983 года работает галерея современного искусства.\\n\\nДо 24 февраля здесь можно увидеть необычную выставку «Положение женщины в семье и обществе». В её основе – инсталляция трёх берлинских художниц 1973 года, которую тогда подвергли цензуре. Сегодня её сохранившиеся части вновь показаны вместе с работами современных художниц.\\n\\n📍 Schierker Straße 8, 12051 Berlin\\n🕐 Ежедневно 10:00–20:00\\n💶 Вход свободный\\n\\nПодробнее о выставке\\n\\n#Парки #Выставки\\n#Parks #Ausstellungen\\n\\n❤️ – хочу заглянуть в галерею!\\n\\n🌿 @Берлинские экскурсии\\n🌿 @Дайджест от Горизонт'а\\n🌿 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2205\"],[\"Берлинские парки и сады\",\"https://myberlin.online/berlin-life/gardens\"]],\"cover\":\"https://drive.google.com/file/d/1fvhrmZ-_AzOgiUrVib_gEoPzVNuUIpne/view\"},{\"n\":10,\"rid\":\"10\",\"old_id\":351,\"date\":\"26.02.2027\",\"time\":\"10:10:00\",\"old\":\"🎼 Где в Берлине музыка встречалась с банковским делом?\\n\\nВ двух шагах от Жандарменмаркта находится Mendelssohn-Remise – бывший кассовый зал одного из крупнейших частных банков Берлина.\\n\\nКогда-то сюда приходили Александр фон Гумбольдт, Клара Шуман и композитор Феликс Мендельсон. Сегодня здесь рассказывают историю семьи Мендельсонов, её банковского дела, музыки и меценатства. Можно послушать произведения Феликса и его сестры Фанни. В музее есть и тексты на русском языке.\\n\\n📍 Jägerstraße 51, 10117 Berlin\\n🕐 Ежедневно 12:00–18:00 (в дни мероприятий возможны изменения)\\n💶 Вход свободный, приветствуются пожертвования.\\n\\nВыставка и часы работы\\n\\nА вы знали, что у знаменитого композитора была такая необычная семейная история? ❤️\\n\\n🎼 @Берлинские экскурсии\\n🎼 @Дайджест от Горизонт'а\\n🎼 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🎼 Где в Берлине музыка встречалась с банковским делом?\\n\\nВ двух шагах от Жандарменмаркта находится Mendelssohn-Remise – бывший кассовый зал одного из крупнейших частных банков Берлина.\\n\\nКогда-то сюда приходили Александр фон Гумбольдт, Клара Шуман и композитор Феликс Мендельсон. Сегодня здесь рассказывают историю семьи Мендельсонов, её банковского дела, музыки и меценатства. Можно послушать произведения Феликса и его сестры Фанни. В музее есть и тексты на русском языке.\\n\\n📍 Jägerstraße 51, 10117 Berlin\\n🕐 Ежедневно 12:00–18:00 (в дни мероприятий возможны изменения)\\n💶 Вход свободный, приветствуются пожертвования.\\n\\nВыставка и часы работы\\n\\n#Музыка #История\\n#Musik #Geschichte\\n\\nА вы знали, что у знаменитого композитора была такая необычная семейная история? ❤️ – хочу узнать больше!\\n\\n🎼 @Берлинские экскурсии\\n🎼 @Дайджест от Горизонт'а\\n🎼 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/5\"],[\"Мифы о немцах\",\"https://myberlin.online/germany-life/germans-stereotypes\"]],\"cover\":\"https://drive.google.com/file/d/1oRQfv5ryVYXE8if_WuedFdmJHIgGfTSM/view\"}]")
           U=lambda s:len(s.encode('utf-16-le'))//2
@@ -69,7 +72,7 @@ jobs:
               es.sort(key=lambda e:(e.offset,-e.length))
               assert U(t)<=1024
               return t,es
-          def rich(sheet,n,t,es):
+          def rich(sheet,n,t,es,newid):
               marks={0,U(t)}
               for e in es:
                   if isinstance(e,(types.MessageEntityBold,types.MessageEntityItalic,types.MessageEntityTextUrl,types.MessageEntityUnderline,types.MessageEntityStrike)):marks.update([e.offset,e.offset+e.length])
@@ -84,7 +87,7 @@ jobs:
                           elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
                           elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
                   runs.append({'startIndex':start,'format':fmt})
-              sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':t},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}},{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':9,'endColumnIndex':10},'rows':[{'values':[{}]}],'fields':'userEnteredValue'}}]})
+              sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':t},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}},{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':6,'endColumnIndex':7},'rows':[{'values':[{'userEnteredValue':{'stringValue':str(newid)}}]}],'fields':'userEnteredValue'}},{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':9,'endColumnIndex':10},'rows':[{'values':[{}]}],'fields':'userEnteredValue'}}]})
           def footer(t,es):
               labels=['@Берлинские экскурсии',"@Дайджест от Горизонт'а",'@Теперь я живу в Берлине','Берлин на ладони','www.myBERLIN.online','Календарь мероприятий']
               out=[]
@@ -104,6 +107,18 @@ jobs:
                   async def queue():return (await c(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
                   q=await queue();assert set(m.id for m in q)==set(p['old_id'] for p in P)
                   prepared=[]; urls={}
+                  articles=['https://myberlin.online/kinder/kak-vybrat-shkolu-v-germanii','https://myberlin.online/berlin-life/gardens','https://myberlin.online/shopping/flohmarkt','https://myberlin.online/berlin-life/berlin-regierender-buergermeister','https://myberlin.online/germany-life/bremen','https://myberlin.online/berlin-life/gorlitzer-park','https://myberlin.online/germany-life/germans-stereotypes','https://myberlin.online/food/foodsharing','https://myberlin.online/oeffi/passenger-rights-germany']
+                  # Use distinct real article pages for the footer, avoiding the same destination as the buttons.
+                  articles=articles[1:]+articles[:1]
+                  for u in articles:
+                      h=requests.get(u,timeout=12);assert h.status_code==200 and urlsplit(h.url).path not in ('','/'), 'article not accessible '+u
+                  channel_ids={}
+                  for ch in ['berlintour','horizonthilfe','myberlin_online']:
+                      history=await c.get_messages(ch,limit=60)
+                      forbidden={urlsplit(p['pairs'][0][1]).path.strip('/').split('/')[-1] for p in P} if ch=='myberlin_online' else set()
+                      ids=[m.id for m in history if m.message and not m.action and not isinstance(m,types.MessageEmpty) and str(m.id) not in forbidden]
+                      assert len(ids)>=9, 'not enough published channel posts'
+                      channel_ids[ch]=ids
                   for p in P:
                       n=p['n'];row=(sh.row_values(n)+['']*14)[:14];m=next(x for x in q if x.id==p['old_id'])
                       assert row[0]==p['rid'] and row[3]==p['old'] and row[5]=='Запланировано' and row[6]==str(p['old_id']) and row[8]==p['cover']
@@ -114,7 +129,16 @@ jobs:
                           u=urlsplit(f[i]);parts=u.path.strip('/').split('/')
                           assert u.hostname=='t.me' and parts[0].lower()==ch and len(parts)==2 and parts[1].isdigit(), 'incorrect channel footer'
                       assert f[3]=='https://t.me/addlist/4sQ3tP6F_5pkNDUy' and f[5].rstrip('/')=='https://myberlin.online/calendar'
-                      assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online'), 'incorrect footer domain'
+                      assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online'), 'incorrect article footer domain'
+                      k=len(prepared)
+                      desired=[f'https://t.me/{ch}/{channel_ids[ch][k]}' for ch in ['berlintour','horizonthilfe','myberlin_online']]+[f[3],articles[k],f[5]]
+                      # Update only footer link destinations, using its labels/offsets rather than equal URL values.
+                      labels=['@Берлинские экскурсии',"@Дайджест от Горизонт'а",'@Теперь я живу в Берлине','Берлин на ладони','www.myBERLIN.online','Календарь мероприятий']
+                      for i,l in enumerate(labels):
+                          a=U(t[:t.rindex(l)]);b=a+U(l)
+                          match=[e for e in es if isinstance(e,types.MessageEntityTextUrl) and e.offset<=a and e.offset+e.length>=b];assert len(match)==1
+                          match[0].url=desired[i]
+                      f=footer(t,es);assert f==desired
                       for e in es:
                           if isinstance(e,types.MessageEntityTextUrl):assert 'utm_' not in e.url.lower();urls[e.url]=True
                       for _,u in p['pairs']:assert 'utm_' not in u.lower();urls[u]=True
@@ -127,25 +151,89 @@ jobs:
                           try:
                               original=await c.get_messages(parts[0],ids=int(parts[1]));ok=bool(original and not isinstance(original,types.MessageEmpty))
                               print('TG LINK',u,ok,flush=True)
+                              assert ok, 'publication no longer exists '+u
                           except Exception as e:
                               print('TG LINK UNKNOWN',u,type(e).__name__,flush=True)
-                              if 'FloodWait' in type(e).__name__:raise
-                  # All existing links and media preserved. The approved button destinations already match.
-                  for p,row,m,t,es,f in prepared:
-                      n=p['n'];assert (sh.row_values(n)+['']*14)[:14]==row
-                      old=next(x for x in await queue() if x.id==m.id);assert old.message==m.message and old.photo.id==m.photo.id and old.date==m.date and markup(old,p)
-                      try:
-                          await c(functions.messages.EditMessageRequest(peer=peer,id=m.id,message=t,entities=es,reply_markup=m.reply_markup,schedule_date=m.date))
-                      except Exception as e:
-                          print('EDIT BLOCKED',p['rid'],type(e).__name__,flush=True)
-                          raise
-                      v=next(x for x in await queue() if x.id==m.id)
-                      assert v.message==t and v.photo.id==m.photo.id and v.date==m.date and markup(v,p) and entkey(v.entities)==entkey(es)
-                      rich(sh,n,t,es)
-                      assert sh.row_values(n)[3]==t
-                      print('VERIFIED',p['rid'],m.id,v.date.astimezone(TZ).isoformat(),'cover unchanged, two buttons, all links and tags',flush=True)
-                  final=await queue();assert set(m.id for m in final)==set(p['old_id'] for p in P)
-                  print('FINAL',len(final),'no extra or missing',flush=True)
+                              raise
+                  # User explicitly approved safe replacement of exactly these nine scheduled posts:
+                  # Sentinel_21fcd7f542b88191945cd725ca861d3f, 26 Dec 2026 12:11 Berlin.
+                  token,name=bot_settings()
+                  bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+                  bot.flood_sleep_threshold=0
+                  new_ids=[]
+                  try:
+                      await bot.start(bot_token=token)
+                      bot_me=await bot.get_me();assert bot_me.bot and (bot_me.username or '').lower()==name
+                      user_me=await c.get_me()
+                      for p,row,m,t,es,f in prepared:
+                          n=p['n'];assert (sh.row_values(n)+['']*14)[:14]==row
+                          before=await queue()
+                          assert set(x.id for x in before)==(set(k['old_id'] for k in P)-set(k['old_id'] for k in P[:len(new_ids)]))|set(new_ids)
+                          old=next(x for x in before if x.id==m.id)
+                          assert old.message==m.message and old.photo.id==m.photo.id and old.date==m.date and markup(old,p)
+                          # Reuse the exact image currently scheduled; no new designs or edits.
+                          original=await c.download_media(old,file=bytes);assert original
+                          source=Image.open(io.BytesIO(original)).convert('RGB');source.load()
+                          nonce='publisher-'+uuid.uuid4().hex
+                          async def answer(event):
+                              if event.sender_id!=user_me.id or event.text!=nonce:return
+                              photo=io.BytesIO(original);photo.name='cover.jpg'
+                              out=await event.builder.photo(photo,id=nonce,text=t,parse_mode=None,buttons=[[Button.url(a,b)] for a,b in p['pairs']])
+                              out.send_message.entities=list(es)
+                              await event.answer([out],cache_time=0,private=True)
+                          bot.add_event_handler(answer,events.InlineQuery())
+                          new_id=None; old_deleted=False
+                          try:
+                              res=await asyncio.wait_for(c(functions.messages.GetInlineBotResultsRequest(bot=await c.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=90)
+                              assert len(res.results)==1
+                              selected=res.results[0];assert selected.id==nonce and getattr(selected,'photo',None)
+                              payload=selected.send_message
+                              assert payload.message==t and entkey(payload.entities)==entkey(es) and markup(payload,p)
+                              assert (sh.row_values(n)+['']*14)[:14]==row
+                              assert set(x.id for x in await queue())==set(x.id for x in before)
+                              # Schedule the verified copy. No public immediate send.
+                              response=await c(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=res.query_id,id=selected.id,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=old.date))
+                              updates=list(getattr(response,'updates',[]) or [])
+                              if getattr(response,'update',None) is not None:updates.append(response.update)
+                              messages=[u.message for u in updates if isinstance(u,types.UpdateNewScheduledMessage)]
+                              after=await queue();add=set(x.id for x in after)-set(x.id for x in before)
+                              assert len(add)==1 and len(messages)==1 and messages[0].id in add, 'new scheduled ID not safely confirmed; original not removed'
+                              new_id=messages[0].id
+                              v=next(x for x in after if x.id==new_id)
+                              assert v.photo and v.photo.id==selected.photo.id and v.message==t and v.date==old.date and markup(v,p) and entkey(v.entities)==entkey(es), 'new copy failed validation; original not removed'
+                              actual=await c.download_media(v,file=bytes);assert actual
+                              dest=Image.open(io.BytesIO(actual)).convert('RGB');dest.load()
+                              assert source.size==dest.size, 'cover dimensions differ; original not removed'
+                              a=source.resize((128,128));b=dest.resize((128,128))
+                              diff=sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3
+                              assert diff<3, 'cover pixels differ; original not removed'
+                              print('NEW COPY VERIFIED',p['rid'],new_id,'cover',source.size,'pixel mean difference',round(diff,4),flush=True)
+                              # Only now remove the exact old scheduled message; never delete published items.
+                              assert (sh.row_values(n)+['']*14)[:14]==row
+                              await c(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=[old.id]))
+                              final=await queue()
+                              assert old.id not in {x.id for x in final} and new_id in {x.id for x in final} and len(final)==len(before)
+                              old_deleted=True
+                              new_ids.append(new_id)
+                              rich(sh,n,t,es,new_id)
+                              check=sh.row_values(n)
+                              assert check[3]==t and check[6]==str(new_id) and check[8]==p['cover']
+                              print('VERIFIED',p['rid'],old.id,'->',new_id,v.date.astimezone(TZ).isoformat(),'cover preserved, two long buttons, all links and tags',flush=True)
+                          except Exception:
+                              if new_id is not None and not old_deleted:
+                                  # Undo only the newly created copy, never an old post, if the original still exists.
+                                  current=await queue(); ids={x.id for x in current}
+                                  if old.id in ids and new_id in ids:
+                                      await c(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=[new_id]))
+                                      assert new_id not in {x.id for x in await queue()}
+                                      print('ROLLED BACK new copy only',p['rid'],new_id,flush=True)
+                              raise
+                          finally:
+                              bot.remove_event_handler(answer)
+                      final=await queue();assert set(m.id for m in final)==set(new_ids) and len(final)==9
+                      assert len(set(new_ids))==9
+                      print('FINAL',len(final),'no extra or missing',flush=True)
+                  finally:await bot.disconnect()
               finally:await c.disconnect()
           asyncio.run(main())
           PY
