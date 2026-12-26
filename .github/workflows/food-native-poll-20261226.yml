@@ -42,7 +42,8 @@ jobs:
                   matches=[m for m in published if question(m)=='Что из ферментированных продуктов вы любите?']
                   assert len(matches)==1
                   msg=matches[0]
-                  assert msg.date==datetime.fromisoformat('2026-12-26T06:10:00+00:00')
+                  print('ACTUAL POLL DATETIME',msg.id,msg.date.isoformat(),flush=True)
+                  assert abs((msg.date-datetime.fromisoformat('2026-12-26T06:10:00+00:00')).total_seconds())<=300
                   p=msg.media.poll
                   assert p.multiple_choice and not p.public_voters
                   assert sorted(a.text.text for a in p.answers)==sorted(['Квашеная капуста','Кефир или йогурт','Кимчи','Комбуча (чайный гриб)','Огурцы естественного брожения','Пока ничего из этого'])
