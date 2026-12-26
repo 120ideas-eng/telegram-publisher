@@ -158,3 +158,5 @@ jobs:
           asyncio.run(main())
           
           PY
+
+# Retry after earlier concurrency cancellation; same verified workflow.
