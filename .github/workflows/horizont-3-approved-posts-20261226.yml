@@ -1,0 +1,99 @@
+name: HORIZONT – three approved December January posts
+on:
+  push:
+    branches: [horizont-3-approved-posts-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/horizont-3-approved-posts-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Set two full-width rows in this isolated job only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('inline_buttons.py')
+          s=p.read_text()
+          a=s.index('    if len(rows) != 1:')
+          b=s.index('    for btn,',a)
+          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
+                  return False
+              buttons = [row.buttons[0] for row in rows]
+          '''+s[b:]
+          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          p.write_text(s)
+          PY
+          python3 -m py_compile inline_buttons.py
+      - name: Schedule exact approved HORIZONT posts
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: ${{ secrets.PUBLISHER_INLINE_BOT_USERNAME }}
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,bot_settings
+          from photo_drive import find_photo_by_url
+          EXPECTED=json.loads("[[\"20\",\"27.12.2026\",\"05:30:00\",\"🤝 А что, если начать с простого знакомства?\\n\\nВ Берлине можно годами жить в одном районе и почти не знать своих соседей. А иногда достаточно одной встречи, чтобы найти человека, с которым хочется пройтись по городу, выпить кофе или обсудить интересную книгу.\\n\\nВ HORIZONT мы собираем очень разных людей. У каждого своя история, свой характер и опыт. И именно это делает наши встречи интересными.\\n\\nЕсли вы недавно в Берлине или просто хотите расширить круг общения, приходите знакомиться с нами. ❤️\\n\\n#Берлин #Знакомства #HORIZONT\\n#Berlin #Nachbarschaft\",\"HorizontHilfe\",\"Черновик\",\"\",\"\",\"https://drive.google.com/file/d/1Lf29WLzn7JUql2ASwSV6wJSJw7jCuMZm/view\",\"\",\"Наши мероприятия\",\"https://myberlin.online/calendar\",\"Теперь я живу в Берлине\",\"https://t.me/myberlin_online\"],[\"21\",\"31.12.2026\",\"05:30:00\",\"❤️ Наш первый год вместе\\n\\nВ этом году мы создали HORIZONT. А ещё мы гуляли по Берлину, учились пользоваться цифровыми инструментами, встречались с детьми и родителями, готовили, разговаривали и знакомились друг с другом.\\n\\nСамое ценное в этом году – люди, которые приходили, помогали, делились знаниями и своими идеями. Спасибо каждому из вас!\\n\\nНам есть что вспомнить. А ещё больше – что сделать вместе в новом году.\\n\\n❤️ – если вы были с нами в этом году\\n\\n#Берлин #HORIZONT #ИтогиГода\\n#Berlin #Vereinsleben\",\"HorizontHilfe\",\"Черновик\",\"\",\"\",\"https://drive.google.com/file/d/1gBgZkV_OCaQrxV_8CH3BvElGR5m3Iu2w/view\",\"\",\"О нашей организации\",\"https://myberlin.online/ourpage\",\"Наши мероприятия\",\"https://myberlin.online/calendar\"],[\"22\",\"07.01.2027\",\"05:30:00\",\"💡 Чему можно научиться вместе с HORIZONT?\\n\\nНе все полезные знания получают за школьной партой. Иногда человеку нужен всего один вечер, чтобы разобраться, как пользоваться новым приложением, найти нужную информацию или понять, куда обратиться со своим вопросом.\\n\\nВ этом году мы хотим продолжать наши образовательные встречи: цифровая грамотность, жизнь в Германии, знакомство с городом, права и возможности.\\n\\nСледите за календарём. Возможно, именно там появится тема, которую вы давно хотели обсудить.\\n\\n#Берлин #Образование #HORIZONT\\n#Berlin #Bildung\",\"HorizontHilfe\",\"Черновик\",\"\",\"\",\"https://drive.google.com/file/d/1_4pcN-lx9o2F0cz6sBqD5Gm35RVhxXq3/view\",\"\",\"Наши мероприятия\",\"https://myberlin.online/calendar\",\"О нашей организации\",\"https://myberlin.online/ourpage\"]]")
+          TZ=ZoneInfo('Europe/Berlin')
+          def sig(es):
+              return [(type(e).__name__,e.offset,e.length,getattr(e,'url',None)) for e in (es or [])]
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
+              assert sheet.title=='2. HORIZONT'
+              def read(n): return (sheet.row_values(n)+['']*14)[:14]
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  dest=await user.get_entity('HorizontHilfe')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='horizon thilfe'.replace(' ','')
+                  chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1])
+                  assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
+                  async def queue(): return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  for i,row in enumerate(EXPECTED):
+                      n=21+i
+                      assert read(n)==row
+                      text=row[3]
+                      when=datetime.strptime(row[1]+' '+row[2],'%d.%m.%Y %H:%M:%S').replace(tzinfo=TZ)
+                      assert (when-datetime.now(TZ)).total_seconds()>7200
+                      pairs=((row[10],row[11]),(row[12],row[13]))
+                      headline=text.splitlines()[0]
+                      prefix=headline.index(' ')+1
+                      units=lambda x:len(x.encode('utf-16-le'))//2
+                      entities=[types.MessageEntityBold(offset=units(headline[:prefix]),length=units(headline[prefix:]))]
+                      assert not any((m.message or '').rstrip()==text.rstrip() for m in await queue())
+                      assert not any((m.message or '').rstrip()==text.rstrip() for m in await user.get_messages(chan,limit=100))
+                      photo=find_photo_by_url(row[8]);assert photo and photo.getvalue()
+                      msg=await send_inline_photo(user,chan,text,photo,when,entities,pairs,lambda:read(n)==row,sig)
+                      actual=[m for m in await queue() if (m.message or '')==text]
+                      assert len(actual)==1 and actual[0].id==msg.id and actual[0].date==when and actual[0].photo and actual[0].via_bot_id==bot_entity.id and sig(actual[0].entities)==sig(entities) and markup_matches(actual[0],pairs)
+                      assert read(n)==row
+                      sheet.update(range_name=f'F{n}:G{n}',values=[['Запланировано',str(msg.id)]],value_input_option='RAW')
+                      print('HORIZONT POST VERIFIED',row[0],msg.id,when.isoformat(),'two rows',flush=True)
+                      await asyncio.sleep(12)
+                  print('ALL THREE HORIZONT POSTS VERIFIED')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
