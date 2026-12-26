@@ -24,7 +24,7 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
           PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
-          PUBLISHER_INLINE_BOT_USERNAME: ${{ secrets.PUBLISHER_INLINE_BOT_USERNAME }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
         run: |
           python - <<'PY'
           import asyncio, os,json,re,copy,difflib,io,uuid
