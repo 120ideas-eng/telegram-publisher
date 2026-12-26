@@ -1,0 +1,84 @@
+name: HORIZONT – three approved December and January polls
+on:
+  push:
+    branches: [horizont-3-approved-polls-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/horizont-3-approved-polls-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Schedule approved native polls in HORIZONT only
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+        run: |
+          python3 - <<'PY'
+          import asyncio, inspect, os, json
+          from datetime import datetime, timezone
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+          DATA=json.loads("[{\"date\":\"2026-12-26\",\"clock\":\"11:10\",\"q\":\"Чего вам больше всего не хватает в Берлине?\",\"opts\":[\"🤝 Новых знакомств и друзей\",\"🗣 Практики разговорного немецкого\",\"🏙 Знаний о городе и его возможностях\",\"💡 Понятной информации о жизни в Германии\",\"🎨 Интересных занятий и встреч\",\"❤️ Места, где чувствуешь себя своим\"]},{\"date\":\"2026-12-28\",\"clock\":\"04:30\",\"q\":\"На какие мероприятия HORIZONT вы бы с удовольствием пришли в новом году?\",\"opts\":[\"🚶 Экскурсии и прогулки по Берлину\",\"🎓 Лекции и практические занятия\",\"☕ Разговорные встречи в уютной компании\",\"👨‍👩‍👧‍👦 Семейные мероприятия\",\"🎨 Творческие мастер-классы\",\"🌿 Встречи о здоровье и питании\"]},{\"date\":\"2027-01-05\",\"clock\":\"04:30\",\"q\":\"Чему вам хотелось бы научиться в новом году?\",\"opts\":[\"🇩🇪 Увереннее говорить по-немецки\",\"💻 Пользоваться цифровыми сервисами\",\"🤖 Работать с искусственным интеллектом\",\"⚖️ Разбираться в своих правах\",\"💶 Понимать немецкие налоги и финансы\",\"🏙 Лучше ориентироваться в Берлине\"]}]")
+          async def main():
+              client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await client.connect()
+                  assert await client.is_user_authorized()
+                  client.flood_sleep_threshold=0
+                  dest=await client.get_entity('HorizontHilfe')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='horizonthilfe'
+                  chan=await client.get_input_entity(dest)
+                  rights=await client.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False))
+                  fields=inspect.signature(types.Poll).parameters
+                  assert 'multiple_choice' in fields and 'public_voters' in fields
+                  async def queue():
+                      return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  def question(msg):
+                      q=getattr(getattr(getattr(msg,'media',None),'poll',None),'question',None)
+                      return getattr(q,'text',q)
+                  def verify(msg,p,target):
+                      assert msg.date==target, 'Incorrect date'
+                      result=msg.media.poll
+                      assert result.multiple_choice and not result.public_voters
+                      assert sorted(a.text.text for a in result.answers)==sorted(p['opts'])
+                      assert not getattr(result,'revoting_disabled',False)
+                      if 'shuffle_answers' in fields: assert result.shuffle_answers
+                  published=await client.get_messages(chan,limit=200)
+                  for p in DATA:
+                      marker=p['q']
+                      target=datetime.fromisoformat(p['date']+'T'+p['clock']+':00+00:00')
+                      assert target>datetime.now(timezone.utc), 'Approved time elapsed'
+                      assert not any(question(m)==marker for m in published), 'Already published; no duplicate'
+                      current=await queue()
+                      matches=[m for m in current if question(m)==marker]
+                      if matches:
+                          assert len(matches)==1
+                          verify(matches[0],p,target)
+                          print('HORIZONT NATIVE SCHEDULED POLL PASS',p['date'],matches[0].id,'already present',flush=True)
+                          continue
+                      assert not any(m.date==target for m in current), 'Existing message at exact slot '+p['date']
+                      opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(p['opts'])],'multiple_choice':True,'public_voters':False}
+                      if 'hash' in fields: opts['hash']=0
+                      if 'revoting_disabled' in fields: opts['revoting_disabled']=False
+                      if 'shuffle_answers' in fields: opts['shuffle_answers']=True
+                      media=types.InputMediaPoll(poll=types.Poll(**opts))
+                      await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',schedule_date=target,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
+                      matches=[m for m in await queue() if question(m)==marker]
+                      assert len(matches)==1
+                      verify(matches[0],p,target)
+                      print('HORIZONT NATIVE SCHEDULED POLL PASS',p['date'],matches[0].id,'new',flush=True)
+                      await asyncio.sleep(2)
+                  print('ALL APPROVED POLLS VERIFIED',len(DATA),flush=True)
+              finally:
+                  await client.disconnect()
+          asyncio.run(main())
+          PY
