@@ -1,4 +1,4 @@
-name: HORIZONT footer: verified distinct website articles
+name: HORIZONT verified random blog article links
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
