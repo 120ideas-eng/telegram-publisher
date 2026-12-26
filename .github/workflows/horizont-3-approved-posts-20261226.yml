@@ -39,7 +39,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
           PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
-          PUBLISHER_INLINE_BOT_USERNAME: ${{ secrets.PUBLISHER_INLINE_BOT_USERNAME }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
         run: |
           python3 - <<'PY'
           import asyncio,json,os
