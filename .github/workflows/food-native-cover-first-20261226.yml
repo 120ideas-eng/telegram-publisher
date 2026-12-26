@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Edit only approved future poll ID 174
+      - name: Replace only the unvoted future poll after verifying the exact covered copy
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -38,8 +38,10 @@ jobs:
                   dest=await client.get_entity('BerlinFood')
                   assert isinstance(dest,types.Channel) and dest.username.lower()=='berlinfood'
                   chan=await client.get_input_entity(dest)
+                  async def queue():
+                      return (await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
                   async def get_poll():
-                      msgs=(await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                      msgs=await queue()
                       selected=[m for m in msgs if m.id==174]
                       assert len(selected)==1
                       return selected[0]
@@ -50,7 +52,7 @@ jobs:
                   assert p.question.text=='🍏 Что вам хотелось бы изменить в своём питании в новом году?'
                   assert not m.media.attached_media and not getattr(m.media.results,'total_voters',0)
                   def sig(p):
-                      return (p.question.text,[(a.text.text,a.option) for a in p.answers],p.multiple_choice,p.public_voters,p.revoting_disabled,p.shuffle_answers)
+                      return (p.question.text,[(a.text.text,a.option) for a in p.answers],p.multiple_choice,p.public_voters,bool(p.revoting_disabled),bool(p.shuffle_answers))
                   original=sig(p)
                   photo=find_photo_by_url('https://drive.google.com/file/d/13CtUeVL7GSRokOALsHXyvlYSKcig2Z8v/view')
                   assert photo and photo.getvalue()
@@ -59,11 +61,19 @@ jobs:
                   uploaded=await client(functions.messages.UploadMediaRequest(peer=chan,media=types.InputMediaUploadedPhoto(file=up)))
                   assert isinstance(uploaded,types.MessageMediaPhoto) and isinstance(uploaded.photo,types.Photo)
                   im=types.InputMediaPhoto(id=types.InputPhoto(id=uploaded.photo.id,access_hash=uploaded.photo.access_hash,file_reference=uploaded.photo.file_reference))
-                  await client(functions.messages.EditMessageRequest(peer=chan,id=m.id,media=types.InputMediaPoll(poll=p,attached_media=im),schedule_date=m.date))
-                  actual=await get_poll()
-                  assert actual.id==m.id and actual.date==m.date and sig(actual.media.poll)==original
+                  assert len([x for x in await queue() if isinstance(x.media,types.MessageMediaPoll) and x.media.poll.question.text==p.question.text])==1
+                  newp=types.Poll(id=0,hash=0,question=p.question,answers=p.answers,multiple_choice=p.multiple_choice,public_voters=p.public_voters,revoting_disabled=p.revoting_disabled,shuffle_answers=p.shuffle_answers,quiz=p.quiz)
+                  await client(functions.messages.SendMediaRequest(peer=chan,media=types.InputMediaPoll(poll=newp,attached_media=im),message='',schedule_date=m.date,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
+                  matching=[x for x in await queue() if isinstance(x.media,types.MessageMediaPoll) and x.media.poll.question.text==p.question.text]
+                  assert len(matching)==2
+                  actual=next(x for x in matching if x.id!=m.id)
+                  assert actual.date==m.date and sig(actual.media.poll)==original
                   assert isinstance(actual.media.attached_media,types.MessageMediaPhoto) and actual.media.attached_media.photo.id==uploaded.photo.id
-                  print('POLL COVER VERIFIED',actual.id,actual.date.isoformat(),'same native poll, question/options/flags unchanged',flush=True)
+                  assert not getattr((await get_poll()).media.results,'total_voters',0)
+                  await client(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[m.id]))
+                  final=[x for x in await queue() if isinstance(x.media,types.MessageMediaPoll) and x.media.poll.question.text==p.question.text]
+                  assert len(final)==1 and final[0].id==actual.id and final[0].date==m.date and sig(final[0].media.poll)==original and final[0].media.attached_media
+                  print('POLL COVER VERIFIED',actual.id,actual.date.isoformat(),'native poll replaced with identical question/options/flags, original unsent copy removed',flush=True)
               finally:
                   await client.disconnect()
           asyncio.run(main())
