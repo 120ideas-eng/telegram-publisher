@@ -1,0 +1,150 @@
+name: Tourist scheduled post corrections 2026-12-26
+on:
+  push:
+    branches: [tourist-edit-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Verify and apply approved changes
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+        run: |
+          python - <<'PY'
+          import asyncio, os,json,re,copy,difflib
+          from collections import Counter
+          from urllib.parse import urlsplit
+          from zoneinfo import ZoneInfo
+          import gspread,requests
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,types,functions
+          from telethon.sessions import StringSession
+          from publisher_safety import parse_schedule
+          from inline_buttons import url_sig
+          TZ=ZoneInfo('Europe/Berlin')
+          P=json.loads("[{\"n\":2,\"rid\":\"3\",\"old_id\":343,\"date\":\"01.01.2027\",\"time\":\"10:10:00\",\"old\":\"🥂 С Новым 2027 годом!\\n\\nВ Берлине столько интересного, что даже после многих лет жизни здесь можно свернуть за угол и обнаружить совершенно незнакомое место.\\n\\nЖелаем вам в новом году больше маленьких и больших путешествий, неожиданных открытий, красивых фотографий и людей, с которыми хочется разделить эти впечатления.\\n\\nДо встречи на новых маршрутах! ❤️\\n\\n🗺️ @Берлинские экскурсии\\n🗺️ @Дайджест от Горизонт'а\\n🗺️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🥂 С Новым 2027 годом!\\n\\nВ Берлине столько интересного, что даже после многих лет жизни здесь можно свернуть за угол и обнаружить совершенно незнакомое место.\\n\\nЖелаем вам в новом году больше маленьких и больших путешествий, неожиданных открытий, красивых фотографий и людей, с которыми хочется разделить эти впечатления.\\n\\nДо встречи на новых маршрутах! ❤️\\n\\n#Путешествия #Прогулки\\n#Reisen #Spaziergänge\\n\\n❤️ – за новые открытия!\\n\\n🗺️ @Берлинские экскурсии\\n🗺️ @Дайджест от Горизонт'а\\n🗺️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/662\"],[\"3 января: Как найти в себе ресурс\",\"https://myberlin.online/?event=H-20270103-0048\"]],\"cover\":\"https://drive.google.com/file/d/1N0I8gNALrG8F1Yy4u5P-YNrPd98FzQ5H/view\"},{\"n\":3,\"rid\":\"2\",\"old_id\":344,\"date\":\"08.01.2027\",\"time\":\"10:10:00\",\"old\":\"🦚 Начать 2027 год на Павлиньем острове\\n\\nВ Берлине есть остров, где можно гулять среди старых дубов, встретить павлинов и увидеть белоснежный замок с двумя башнями. Причём замок специально построили так, чтобы он напоминал старинные руины, хотя в 1794 году был совершенно новым.\\n\\nPfaueninsel – часть Всемирного наследия ЮНЕСКО. Попасть туда можно только на пароме, который ходит даже зимой.\\n\\n📅 В ноябре–феврале – ежедневно с 10:00 до 16:00 (кроме 1 января).\\nПоследний рейс на остров – в 15:15.\\n\\n🎟 6 € (льготный – 5 €), семейный билет – 13 € (2 взрослых и до 4 детей).\\n\\n📍 Pfaueninselchaussee, 14109 Berlin. Остановка Pfaueninsel.\\n\\nЗимой замок можно увидеть снаружи, а вот для прогулки по острову достаточно тёплой одежды и удобной обуви.\\n\\nЧасы работы и билеты\\n\\nА вы уже бывали на Павлиньем острове? 👍 – да, 👀 – ещё нет.\\n\\n✈️ @Берлинские экскурсии\\n✈️ @Дайджест от Горизонт'а\\n✈️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🦚 Начать 2027 год на Павлиньем острове\\n\\nВ Берлине есть остров, где можно гулять среди старых дубов, встретить павлинов и увидеть белоснежный замок с двумя башнями. Причём замок специально построили так, чтобы он напоминал старинные руины, хотя в 1794 году был совершенно новым.\\n\\nPfaueninsel – часть Всемирного наследия ЮНЕСКО. Попасть туда можно только на пароме, который ходит даже зимой.\\n\\n🗒️ В ноябре–феврале – ежедневно с 10:00 до 16:00 (кроме 1 января).\\nПоследний рейс на остров – в 15:15.\\n\\n🎟 6 € (льготный – 5 €), семейный билет – 13 € (2 взрослых и до 4 детей).\\n\\n📍 Pfaueninselchaussee, 14109 Berlin. Остановка Pfaueninsel.\\n\\nЗимой замок можно увидеть снаружи, а вот для прогулки по острову достаточно тёплой одежды и удобной обуви.\\n\\nЧасы работы и билеты\\n\\n#Острова #Природа\\n#Inseln #Natur\\n\\nА вы уже бывали на Павлиньем острове? 👍 – да, 👀 – ещё нет.\\n\\n🦚 @Берлинские экскурсии\\n🦚 @Дайджест от Горизонт'а\\n🦚 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2029\"],[\"10 января: Тайны китайской метафизики\",\"https://myberlin.online/?event=H-20270110-0049\"]],\"cover\":\"https://drive.google.com/file/d/1kTy4BUGsRuy3z6K_SaNsUtWk1PeDzEu4/view\"},{\"n\":4,\"rid\":\"4\",\"old_id\":352,\"date\":\"15.1.2027\",\"time\":\"10:10:00\",\"old\":\"🏛️ Музей, в котором можно заглянуть под кожу\\n\\nНа территории берлинской клиники Charité скрывается необычный музей истории медицины. Здесь можно увидеть историческую больничную палату, анатомические модели и коллекцию знаменитого врача Рудольфа Вирхова.\\n\\nПостоянная выставка рассказывает о трёх столетиях медицины: как изучали человеческое тело, ставили диагнозы и лечили пациентов.\\n\\nУчтите: среди экспонатов есть настоящие анатомические препараты. Музей не для самых впечатлительных.\\n\\n🕐 Вт, чт, пт, вс – 10:00–17:00; ср, сб – 10:00–19:00. Пн закрыто.\\n🎟 10 €, льготный – 5 €.\\n📍 Virchowweg 17, 10117 Berlin. Вход на территорию Charité со стороны Alexanderufer.\\n\\nПодробности и билеты | Постоянная выставка\\n\\nА вы бы пошли в такой музей? 👀\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏛️ Музей, в котором можно заглянуть под кожу\\n\\nНа территории берлинской клиники Charité скрывается необычный музей истории медицины. Здесь можно увидеть историческую больничную палату, анатомические модели и коллекцию знаменитого врача Рудольфа Вирхова.\\n\\nПостоянная выставка рассказывает о трёх столетиях медицины: как изучали человеческое тело, ставили диагнозы и лечили пациентов.\\n\\nУчтите: среди экспонатов есть настоящие анатомические препараты. Музей не для самых впечатлительных.\\n\\n🕐 Вт, чт, пт, вс – 10:00–17:00; ср, сб – 10:00–19:00. Пн закрыто.\\n🎟 10 €, льготный – 5 €.\\n📍 Virchowweg 17, 10117 Berlin. Вход на территорию Charité со стороны Alexanderufer.\\n\\nПодробности и билеты | Постоянная выставка\\n\\n#ИсторияМедицины #Музеи\\n#Medizingeschichte #Museen\\n\\nА вы бы пошли в такой музей? 👀 – хочу посмотреть!\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2765\"],[\"23 января: Внутренняя опора\",\"https://myberlin.online/?event=H-20270123-0042\"]],\"cover\":\"https://drive.google.com/file/d/15_azxhxV_a_7EvuRjTuK-xz_ELbCdBd4/view\"},{\"n\":5,\"rid\":\"5\",\"old_id\":346,\"date\":\"22.01.2027\",\"time\":\"10:10:00\",\"old\":\"🕰 Музей, в котором обычные вещи становятся экспонатами\\n\\nЧто общего у старых упаковок, бытовых приборов и посуды? В берлинском Museum der Dinge через обыденные предметы рассказывают историю дизайна и промышленного производства. Можно разглядывать знакомые вещи и сравнивать, как менялись их форма, материалы и назначение.\\n\\n📍 Leipziger Straße 54, 10117 Berlin\\n📅 Четверг–понедельник, 12:00–19:00\\n💶 Вход 6 €, льготный 4 €, до 18 лет включительно бесплатно.\\n🔗 Часы и билеты\\n\\nСохраните это место для следующей прогулки! ❤️\\n\\n🕰 @Берлинские экскурсии\\n🕰 @Дайджест от Горизонт'а\\n🕰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🕰 Музей, в котором обычные вещи становятся экспонатами\\n\\nЧто общего у старых упаковок, бытовых приборов и посуды? В берлинском Museum der Dinge через обыденные предметы рассказывают историю дизайна и промышленного производства. Можно разглядывать знакомые вещи и сравнивать, как менялись их форма, материалы и назначение.\\n\\n📍 Leipziger Straße 54, 10117 Berlin\\n🗒️ Четверг–понедельник, 12:00–19:00\\n💶 Вход 6 €, льготный 4 €, до 18 лет включительно бесплатно.\\n🔗 Часы и билеты\\n\\n#Дизайн #Музеи\\n#Design #Museen\\n\\n❤️ – сохраню для следующей прогулки!\\n\\n🕰 @Берлинские экскурсии\\n🕰 @Дайджест от Горизонт'а\\n🕰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/1504\"],[\"Блошиные рынки Берлина\",\"https://myberlin.online/shopping/flohmarkt\"]],\"cover\":\"https://drive.google.com/file/d/1ywOZ7JCEjiqb9YDW3rBWW4DenAzxw4Pl/view\"},{\"n\":6,\"rid\":\"6\",\"old_id\":347,\"date\":\"29.01.2027\",\"time\":\"10:10:00\",\"old\":\"🏛️ Маленькая античность напротив дворца Шарлоттенбург\\n\\nПредставьте, что за одну прогулку можно увидеть скульптуры Древней Греции и Рима, не выезжая из Берлина.\\n\\nВ Abguss-Sammlung Antiker Plastik хранится около 2 100 гипсовых копий античных скульптур. Их коллекция помогает рассмотреть произведения, оригиналы которых находятся в музеях разных стран. Это не просто выставка, а учебное собрание Свободного университета Берлина.\\n\\n📍 Schloßstraße 69b, 14059 Berlin\\n🕐 Чт–вс 14:00–17:00.\\n💶 Вход бесплатный.\\n\\nЧасы работы | О коллекции\\n\\nСохраните себе это место для прогулки по Шарлоттенбургу! ❤️\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏛️ Маленькая античность напротив дворца Шарлоттенбург\\n\\nПредставьте, что за одну прогулку можно увидеть скульптуры Древней Греции и Рима, не выезжая из Берлина.\\n\\nВ Abguss-Sammlung Antiker Plastik хранится около 2 100 гипсовых копий античных скульптур. Их коллекция помогает рассмотреть произведения, оригиналы которых находятся в музеях разных стран. Это не просто выставка, а учебное собрание Свободного университета Берлина.\\n\\n📍 Schloßstraße 69b, 14059 Berlin\\n🕐 Чт–вс 14:00–17:00.\\n💶 Вход бесплатный.\\n\\nЧасы работы | О коллекции\\n\\n#Античность #Скульптура\\n#Antike #Skulptur\\n\\n❤️ – сохраню для прогулки по Шарлоттенбургу!\\n\\n🏛️ @Берлинские экскурсии\\n🏛️ @Дайджест от Горизонт'а\\n🏛️ @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2225\"],[\"Мэр Берлина: кто управляет городом\",\"https://myberlin.online/berlin-life/berlin-regierender-buergermeister\"]],\"cover\":\"https://drive.google.com/file/d/1nuh-ZFMCiczgqTr3DdQEpMljkviGzMQ9/view\"},{\"n\":7,\"rid\":\"7\",\"old_id\":348,\"date\":\"05.02.2027\",\"time\":\"10:10:00\",\"old\":\"🧹 Берлинская мастерская, где спасали людей\\n\\nРядом с Хакскими дворами находится маленький музей Otto Weidt, который легко не заметить, гуляя по Митте.\\n\\nВо время нацистского режима здесь производили щётки и мётлы. Владелец мастерской Отто Вайдт нанимал преимущественно незрячих и глухих еврейских работников и старался защитить их от преследований. В музее сохранились помещения мастерской, документы и личные истории.\\n\\n📍 Rosenthaler Straße 39, 10178 Berlin.\\n🕐 Пн–пт 09:00–18:00, сб–вс 10:00–18:00.\\n💶 Вход бесплатный.\\n\\nПосещение музея\\n\\nМесто небольшое, но история, которую оно хранит, надолго остаётся в памяти.\\n\\n🧹 @Берлинские экскурсии\\n🧹 @Дайджест от Горизонт'а\\n🧹 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🧹 Берлинская мастерская, где спасали людей\\n\\nРядом с Хакскими дворами находится маленький музей Otto Weidt, который легко не заметить, гуляя по Митте.\\n\\nВо время нацистского режима здесь производили щётки и мётлы. Владелец мастерской Отто Вайдт нанимал преимущественно незрячих и глухих еврейских работников и старался защитить их от преследований. В музее сохранились помещения мастерской, документы и личные истории.\\n\\n📍 Rosenthaler Straße 39, 10178 Berlin.\\n🕐 Пн–пт 09:00–18:00, сб–вс 10:00–18:00.\\n💶 Вход бесплатный.\\n\\nПосещение музея\\n\\nМесто небольшое, но история, которую оно хранит, надолго остаётся в памяти.\\n\\n#История #Музеи\\n#Geschichte #Museen\\n\\n❤️ – важно помнить эту историю.\\n\\n🧹 @Берлинские экскурсии\\n🧹 @Дайджест от Горизонт'а\\n🧹 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/1462\"],[\"Почему опасен Гёрлицер-парк\",\"https://myberlin.online/berlin-life/gorlitzer-park\"]],\"cover\":\"https://drive.google.com/file/d/1ZMomrlIwCaRqzkvrM5oAkzpAk_EUJCcw/view\"},{\"n\":8,\"rid\":\"8\",\"old_id\":349,\"date\":\"12.02.2027\",\"time\":\"10:10:00\",\"old\":\"🏰 Дворец в Берлине, который пережил три эпохи\\n\\nВ Панкове стоит Schloss Schönhausen. Здесь более полувека проводила лето прусская королева Елизавета Кристина. Позднее дворец использовался нацистскими властями для хранения конфискованных произведений искусства, а затем стал резиденцией президента ГДР.\\n\\nВнутри можно увидеть как интерьеры эпохи рококо, так и рабочий кабинет Вильгельма Пика. Два совершенно разных мира под одной крышей.\\n\\n📍 Tschaikowskistraße 1, 13156 Berlin-Pankow.\\n🕐 В феврале – сб и вс, 10:00–16:00; посещение с экскурсией на немецком.\\n🎟 9 €, льготный 6 €, семейный 19 €.\\n\\nЧасы работы и билеты\\n\\nСохраните идею для выходных! ❤️\\n\\n🏰 @Берлинские экскурсии\\n🏰 @Дайджест от Горизонт'а\\n🏰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🏰 Дворец в Берлине, который пережил три эпохи\\n\\nВ Панкове стоит Schloss Schönhausen. Здесь более полувека проводила лето прусская королева Елизавета Кристина. Позднее дворец использовался нацистскими властями для хранения конфискованных произведений искусства, а затем стал резиденцией президента ГДР.\\n\\nВнутри можно увидеть как интерьеры эпохи рококо, так и рабочий кабинет Вильгельма Пика. Два совершенно разных мира под одной крышей.\\n\\n📍 Tschaikowskistraße 1, 13156 Berlin-Pankow.\\n🕐 В феврале – сб и вс, 10:00–16:00; посещение с экскурсией на немецком.\\n🎟 9 €, льготный 6 €, семейный 19 €.\\n\\nЧасы работы и билеты\\n\\n#Дворцы #История\\n#Schlösser #Geschichte\\n\\n❤️ – идея для выходных!\\n\\n🏰 @Берлинские экскурсии\\n🏰 @Дайджест от Горизонт'а\\n🏰 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2203\"],[\"Бремен: город с живой историей\",\"https://myberlin.online/germany-life/bremen\"]],\"cover\":\"https://drive.google.com/file/d/1PYZUYksMSOJMYkRdxhrWHo-87bL65rw2/view\"},{\"n\":9,\"rid\":\"9\",\"old_id\":350,\"date\":\"19.02.2027\",\"time\":\"10:10:00\",\"old\":\"🌿 Кёрнерпарк: маленький уголок барокко в Нойкёльне\\n\\nСреди жилых домов Нойкёльна спрятался парк с балюстрадами, широкими лестницами и старинной оранжереей. В ней с 1983 года работает галерея современного искусства.\\n\\nДо 24 февраля здесь можно увидеть необычную выставку «Положение женщины в семье и обществе». В её основе – инсталляция трёх берлинских художниц 1973 года, которую тогда подвергли цензуре. Сегодня её сохранившиеся части вновь показаны вместе с работами современных художниц.\\n\\n📍 Schierker Straße 8, 12051 Berlin\\n🕐 Ежедневно 10:00–20:00\\n💶 Вход свободный\\n\\nПодробнее о выставке\\n\\nЗагляните в галерею до 24 февраля, а потом прогуляйтесь по парку. ❤️\\n\\n🌿 @Берлинские экскурсии\\n🌿 @Дайджест от Горизонт'а\\n🌿 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🌿 Кёрнерпарк: маленький уголок барокко в Нойкёльне\\n\\nСреди жилых домов Нойкёльна спрятался парк с балюстрадами, широкими лестницами и старинной оранжереей. В ней с 1983 года работает галерея современного искусства.\\n\\nДо 24 февраля здесь можно увидеть необычную выставку «Положение женщины в семье и обществе». В её основе – инсталляция трёх берлинских художниц 1973 года, которую тогда подвергли цензуре. Сегодня её сохранившиеся части вновь показаны вместе с работами современных художниц.\\n\\n📍 Schierker Straße 8, 12051 Berlin\\n🕐 Ежедневно 10:00–20:00\\n💶 Вход свободный\\n\\nПодробнее о выставке\\n\\n#Парки #Выставки\\n#Parks #Ausstellungen\\n\\n❤️ – хочу заглянуть в галерею!\\n\\n🌿 @Берлинские экскурсии\\n🌿 @Дайджест от Горизонт'а\\n🌿 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/2205\"],[\"Берлинские парки и сады\",\"https://myberlin.online/berlin-life/gardens\"]],\"cover\":\"https://drive.google.com/file/d/1fvhrmZ-_AzOgiUrVib_gEoPzVNuUIpne/view\"},{\"n\":10,\"rid\":\"10\",\"old_id\":351,\"date\":\"26.02.2027\",\"time\":\"10:10:00\",\"old\":\"🎼 Где в Берлине музыка встречалась с банковским делом?\\n\\nВ двух шагах от Жандарменмаркта находится Mendelssohn-Remise – бывший кассовый зал одного из крупнейших частных банков Берлина.\\n\\nКогда-то сюда приходили Александр фон Гумбольдт, Клара Шуман и композитор Феликс Мендельсон. Сегодня здесь рассказывают историю семьи Мендельсонов, её банковского дела, музыки и меценатства. Можно послушать произведения Феликса и его сестры Фанни. В музее есть и тексты на русском языке.\\n\\n📍 Jägerstraße 51, 10117 Berlin\\n🕐 Ежедневно 12:00–18:00 (в дни мероприятий возможны изменения)\\n💶 Вход свободный, приветствуются пожертвования.\\n\\nВыставка и часы работы\\n\\nА вы знали, что у знаменитого композитора была такая необычная семейная история? ❤️\\n\\n🎼 @Берлинские экскурсии\\n🎼 @Дайджест от Горизонт'а\\n🎼 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"output\":\"🎼 Где в Берлине музыка встречалась с банковским делом?\\n\\nВ двух шагах от Жандарменмаркта находится Mendelssohn-Remise – бывший кассовый зал одного из крупнейших частных банков Берлина.\\n\\nКогда-то сюда приходили Александр фон Гумбольдт, Клара Шуман и композитор Феликс Мендельсон. Сегодня здесь рассказывают историю семьи Мендельсонов, её банковского дела, музыки и меценатства. Можно послушать произведения Феликса и его сестры Фанни. В музее есть и тексты на русском языке.\\n\\n📍 Jägerstraße 51, 10117 Berlin\\n🕐 Ежедневно 12:00–18:00 (в дни мероприятий возможны изменения)\\n💶 Вход свободный, приветствуются пожертвования.\\n\\nВыставка и часы работы\\n\\n#Музыка #История\\n#Musik #Geschichte\\n\\nА вы знали, что у знаменитого композитора была такая необычная семейная история? ❤️ – хочу узнать больше!\\n\\n🎼 @Берлинские экскурсии\\n🎼 @Дайджест от Горизонт'а\\n🎼 @Теперь я живу в Берлине\\n\\nБерлин на ладони\\nwww.myBERLIN.online\\nКалендарь мероприятий\",\"pairs\":[[\"Ещё немного о Берлине\",\"https://t.me/myBerlin_online/5\"],[\"Мифы о немцах\",\"https://myberlin.online/germany-life/germans-stereotypes\"]],\"cover\":\"https://drive.google.com/file/d/1oRQfv5ryVYXE8if_WuedFdmJHIgGfTSM/view\"}]")
+          U=lambda s:len(s.encode('utf-16-le'))//2
+          def frag(s,e):return s.encode('utf-16-le')[2*e.offset:2*(e.offset+e.length)].decode('utf-16-le')
+          def entkey(es):
+              return sorted([(type(e).__name__,e.offset,e.length,getattr(e,'url','')) for e in es or []])
+          def btn(m):return [(b.text,getattr(b,'url',None)) for r in (getattr(getattr(m,'reply_markup',None),'rows',None) or []) for b in r.buttons]
+          def markup(m,p):
+              return [len(r.buttons) for r in m.reply_markup.rows]==[1,1] and [(a,url_sig(b)) for a,b in btn(m)]==[(a,url_sig(b)) for a,b in p['pairs']]
+          def rewrite(old,p):
+              s=old.message;t=p['output'];sm=difflib.SequenceMatcher(None,s,t,autojunk=False); mp={}
+              for a,b,n in sm.get_matching_blocks():
+                  for j in range(n):mp[a+j]=b+j
+              es=[]
+              for e in old.entities or []:
+                  f=frag(s,e);a=len(s.encode('utf-16-le')[:e.offset*2].decode('utf-16-le'))
+                  if isinstance(e,types.MessageEntityHashtag):continue
+                  pos=mp.get(a,-1)
+                  if pos<0 or t[pos:pos+len(f)]!=f:
+                      ff=f.replace('📅','🗒️')
+                      if p['rid']=='2':ff=ff.replace('✈️','🦚')
+                      pos=t.find(ff)
+                      if pos<0 or t.find(ff,pos+len(ff))>=0:
+                          if isinstance(e,types.MessageEntityTextUrl):raise RuntimeError('cannot preserve link')
+                          # unchanged text entities are required; only formatting of explicit old CTA may change
+                          if f in s.split('\n\n')[-3]:continue
+                          raise RuntimeError('cannot preserve formatting '+type(e).__name__)
+                      f=ff
+                  q=copy.copy(e);q.offset=U(t[:pos]);q.length=U(f);es.append(q)
+              for m in re.finditer(r'#[\w]+',t):
+                  es.append(types.MessageEntityHashtag(offset=U(t[:m.start()]),length=U(m.group())))
+              es.sort(key=lambda e:(e.offset,-e.length))
+              assert U(t)<=1024
+              return t,es
+          def rich(sheet,n,t,es):
+              marks={0,U(t)}
+              for e in es:
+                  if isinstance(e,(types.MessageEntityBold,types.MessageEntityItalic,types.MessageEntityTextUrl,types.MessageEntityUnderline,types.MessageEntityStrike)):marks.update([e.offset,e.offset+e.length])
+              runs=[]
+              for start in sorted(marks)[:-1]:
+                  fmt={}
+                  for e in es:
+                      if e.offset<=start<e.offset+e.length:
+                          if isinstance(e,types.MessageEntityBold):fmt['bold']=True
+                          elif isinstance(e,types.MessageEntityItalic):fmt['italic']=True
+                          elif isinstance(e,types.MessageEntityUnderline):fmt['underline']=True
+                          elif isinstance(e,types.MessageEntityStrike):fmt['strikethrough']=True
+                          elif isinstance(e,types.MessageEntityTextUrl):fmt['link']={'uri':e.url}
+                  runs.append({'startIndex':start,'format':fmt})
+              sheet.spreadsheet.batch_update({'requests':[{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':3,'endColumnIndex':4},'rows':[{'values':[{'userEnteredValue':{'stringValue':t},'textFormatRuns':runs}]}],'fields':'userEnteredValue,textFormatRuns'}},{'updateCells':{'range':{'sheetId':sheet.id,'startRowIndex':n-1,'endRowIndex':n,'startColumnIndex':9,'endColumnIndex':10},'rows':[{'values':[{}]}],'fields':'userEnteredValue'}}]})
+          def footer(t,es):
+              labels=['@Берлинские экскурсии',"@Дайджест от Горизонт'а",'@Теперь я живу в Берлине','Берлин на ладони','www.myBERLIN.online','Календарь мероприятий']
+              out=[]
+              for l in labels:
+                  a=U(t[:t.rindex(l)]);b=a+U(l)
+                  x=[e.url for e in es if isinstance(e,types.MessageEntityTextUrl) and e.offset<=a and e.offset+e.length>=b]
+                  assert len(x)==1, 'footer missing '+l
+                  out.append(x[0])
+              return out
+          async def main():
+              sh=gspread.authorize(Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840005)
+              c=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH']);c.flood_sleep_threshold=0
+              try:
+                  await c.connect();assert await c.is_user_authorized()
+                  d=await c.get_entity('BerlinTour');assert isinstance(d,types.Channel) and d.username.lower()=='berlintour'
+                  peer=await c.get_input_entity(d)
+                  async def queue():return (await c(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+                  q=await queue();assert set(m.id for m in q)==set(p['old_id'] for p in P)
+                  prepared=[]; urls={}
+                  for p in P:
+                      n=p['n'];row=(sh.row_values(n)+['']*14)[:14];m=next(x for x in q if x.id==p['old_id'])
+                      assert row[0]==p['rid'] and row[3]==p['old'] and row[5]=='Запланировано' and row[6]==str(p['old_id']) and row[8]==p['cover']
+                      assert m.date==parse_schedule(p['date'],p['time'],TZ) and m.message==p['old'] and m.photo and markup(m,p)
+                      t,es=rewrite(m,p); f=footer(t,es)
+                      for i,ch in enumerate(['berlintour','horizonthilfe','myberlin_online']):
+                          u=urlsplit(f[i]);parts=u.path.strip('/').split('/')
+                          assert u.hostname=='t.me' and parts[0].lower()==ch and len(parts)==2 and parts[1].isdigit(), 'incorrect channel footer'
+                      assert f[3]=='https://t.me/addlist/4sQ3tP6F_5pkNDUy' and f[5].rstrip('/')=='https://myberlin.online/calendar'
+                      assert urlsplit(f[4]).hostname in ('myberlin.online','www.myberlin.online') and urlsplit(f[4]).path not in ('','/'), 'incorrect article footer'
+                      for e in es:
+                          if isinstance(e,types.MessageEntityTextUrl):assert 'utm_' not in e.url.lower();urls[e.url]=True
+                      for _,u in p['pairs']:assert 'utm_' not in u.lower();urls[u]=True
+                      prepared.append((p,row,m,t,es,f))
+                      print('PREPARED',p['rid'],U(t),'footer',f,flush=True)
+                  print('REPEATED footer articles',sum(v-1 for v in Counter(x[-1][4] for x in prepared).values()),flush=True)
+                  for u in urls:
+                      z=urlsplit(u);parts=z.path.strip('/').split('/')
+                      if z.hostname=='t.me' and len(parts)==2 and parts[1].isdigit():
+                          try:
+                              original=await c.get_messages(parts[0],ids=int(parts[1]));ok=bool(original and not isinstance(original,types.MessageEmpty))
+                              print('TG LINK',u,ok,flush=True)
+                          except Exception as e:
+                              print('TG LINK UNKNOWN',u,type(e).__name__,flush=True)
+                              if 'FloodWait' in type(e).__name__:raise
+                  # All existing links and media preserved. The approved button destinations already match.
+                  for p,row,m,t,es,f in prepared:
+                      n=p['n'];assert (sh.row_values(n)+['']*14)[:14]==row
+                      old=next(x for x in await queue() if x.id==m.id);assert old.message==m.message and old.photo.id==m.photo.id and old.date==m.date and markup(old,p)
+                      try:
+                          await c(functions.messages.EditMessageRequest(peer=peer,id=m.id,message=t,entities=es,reply_markup=m.reply_markup,schedule_date=m.date))
+                      except Exception as e:
+                          print('EDIT BLOCKED',p['rid'],type(e).__name__,flush=True)
+                          raise
+                      v=next(x for x in await queue() if x.id==m.id)
+                      assert v.message==t and v.photo.id==m.photo.id and v.date==m.date and markup(v,p) and entkey(v.entities)==entkey(es)
+                      rich(sh,n,t,es)
+                      assert sh.row_values(n)[3]==t
+                      print('VERIFIED',p['rid'],m.id,v.date.astimezone(TZ).isoformat(),'cover unchanged, two buttons, all links and tags',flush=True)
+                  final=await queue();assert set(m.id for m in final)==set(p['old_id'] for p in P)
+                  print('FINAL',len(final),'no extra or missing',flush=True)
+              finally:await c.disconnect()
+          asyncio.run(main())
+          PY
