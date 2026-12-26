@@ -1,4 +1,4 @@
-name: HORIZONT – three approved December January posts
+name: Finish approved HORIZONT and Food Guide posts
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -28,6 +28,7 @@ jobs:
               buttons = [row.buttons[0] for row in rows]
           '''+s[b:]
           s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
           p.write_text(s)
           PY
           python3 -m py_compile inline_buttons.py
@@ -71,7 +72,7 @@ jobs:
                   bot_entity=await user.get_entity(bot_settings()[1])
                   assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
                   async def queue(): return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
-                  for i,row in enumerate(EXPECTED):
+                  for i,row in enumerate(EXPECTED[2:],start=2):
                       n=21+i
                       assert read(n)==row
                       text=row[3]
@@ -92,7 +93,82 @@ jobs:
                       sheet.update(range_name=f'F{n}:G{n}',values=[['Запланировано',str(msg.id)]],value_input_option='RAW')
                       print('HORIZONT POST VERIFIED',row[0],msg.id,when.isoformat(),'two rows',flush=True)
                       await asyncio.sleep(12)
-                  print('ALL THREE HORIZONT POSTS VERIFIED')
+                  print('HORIZONT REMAINING POST VERIFIED')
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
+
+      - name: Verify and replace only three unpublished December copies with two rows
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,bot_settings,url_sig
+          from photo_drive import find_photo_by_url
+          EXPECTED=json.loads("[[\"35\",\"30.12.2026\",\"06:10:00\",\"🥗 Готовим Новый год вместе!\\n\\nДрузья, Яна из соседского сообщества «На районі» приглашает всех, кто хочет помочь с подготовкой новогоднего праздника.\\n\\nВ хорошей компании и салаты нарезаются быстрее, и настроение совсем другое. 😊\\n\\nЕсли у вас есть немного свободного времени и желание помочь, пишите Яне в Telegram. Она подскажет, когда и куда прийти.\\n\\nА если вы ещё не знакомы с сообществом «На районі», загляните к ним. Именно такие соседские инициативы помогают нам находить друзей и создавать вместе тёплые встречи в Берлине. ❤️\\n\\n#Берлин #НовыйГод #Волонтёрство\\n#Berlin #Silvester #Ehrenamt\",\"BerlinFood\",\"Запланировано\",\"191\",\"\",\"https://drive.google.com/file/d/1ORMGySLCtj-Ymj8jc9qccwfmrX7388Gu/view\",\"\",\"HORIZONT – наши мероприятия\",\"https://t.me/HorizontHilfe\",\"«На районі» – сообщество Яны\",\"https://t.me/na_raioni_berlin\"],[\"36\",\"27.12.2026\",\"06:10:00\",\"🐷 Почему в Германии на Новый год дарят поросят?\\n\\nПеред Новым годом в немецких кондитерских появляются очаровательные розовые поросята из марципана.\\n\\nИх дарят на счастье. Даже выражение Schwein haben (буквально «иметь свинью») означает по-немецки «повезло».\\n\\nТак что, если вам подарят маленького сладкого поросёнка, не ищите скрытого смысла. Вам просто пожелали удачи в новом году! 🍀\\n\\nА какие съедобные символы счастья есть у вас дома?\\n\\n#Берлин #НовогодниеТрадиции\\n#Berlin #Glücksschwein\",\"BerlinFood\",\"Запланировано\",\"192\",\"\",\"https://drive.google.com/file/d/15C_8LcICjgREremv5ABMfR6tQqR8BYMY/view\",\"\",\"Безопасный Новый год в Берлине\",\"https://myberlin.online/berlin-life/silvester-sicherheit\",\"Новогодние традиции Германии\",\"https://t.me/myberlin_online/662\"],[\"37\",\"29.12.2026\",\"06:10:00\",\"🥗 Предновогодний тетрис в холодильнике\\n\\nВ конце декабря у холодильника начинается своя особенная жизнь.\\n\\nНа одной полке ещё живёт рождественский пирог, на другой уже прописался горошек для оливье. А в магазин мы, конечно, идём со словами: «Мне только за хлебом». 😁\\n\\nМожет, прежде чем отправляться за новогодними покупками, заглянем в собственный холодильник? Иногда там можно найти ингредиенты ещё для трёх ужинов.\\n\\nА у вас как?\\n\\n👍 – всё рассчитано\\n😂 – холодильник закрывается с трудом\\n\\n#Берлин #НовыйГод #Еда\\n#Berlin #Silvester #Lebensmittel\",\"BerlinFood\",\"Запланировано\",\"193\",\"\",\"https://drive.google.com/file/d/1xaeZl7ENDgH5__0_T8iw4_YoYthpxxAx/view\",\"\",\"Как делиться продуктами в Берлине\",\"https://myberlin.online/food/foodsharing\",\"Продукты со скидкой\",\"https://t.me/myberlin_online/3313\"]]")
+          TZ=ZoneInfo('Europe/Berlin')
+          def sig(es):
+              return [(type(e).__name__,e.offset,e.length,getattr(e,'url',None)) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl')]
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+              assert sheet.title=='7. Berlin Food Guide'
+              def read(n): return (sheet.row_values(n)+['']*14)[:14]
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  dest=await user.get_entity('BerlinFood')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='berlinfood'
+                  chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1])
+                  assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
+                  async def queue(): return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  for i,row in enumerate(EXPECTED):
+                      n=36+i
+                      assert read(n)==row
+                      old_id=int(row[6])
+                      text=row[3]
+                      when=datetime.strptime(row[1]+' '+row[2],'%d.%m.%Y %H:%M:%S').replace(tzinfo=TZ)
+                      assert (when-datetime.now(TZ)).total_seconds()>7200
+                      pairs=((row[10],row[11]),(row[12],row[13]))
+                      matching=[m for m in await queue() if (m.message or '').rstrip()==text.rstrip()]
+                      assert len(matching)==1 and matching[0].id==old_id
+                      old=matching[0]
+                      assert old.date==when and old.photo and old.via_bot_id==bot_entity.id and old.message==text
+                      rows=old.reply_markup.rows
+                      assert len(rows)==1 and len(rows[0].buttons)==2
+                      assert all(b.text==a and url_sig(getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None))==url_sig(u) for b,(a,u) in zip(rows[0].buttons,pairs))
+                      entities=old.entities or []
+                      photo=find_photo_by_url(row[8]);assert photo and photo.getvalue()
+                      msg=await send_inline_photo(user,chan,text,photo,when,entities,pairs,lambda:read(n)==row,sig)
+                      actual=[m for m in await queue() if (m.message or '')==text]
+                      assert len(actual)==2 and any(m.id==old_id for m in actual)
+                      new=next(m for m in actual if m.id==msg.id)
+                      assert new.date==when and new.photo and new.via_bot_id==bot_entity.id and sig(new.entities)==sig(entities) and markup_matches(new,pairs)
+                      assert read(n)==row
+                      await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
+                      final=[m for m in await queue() if (m.message or '')==text]
+                      assert len(final)==1 and final[0].id==new.id and markup_matches(final[0],pairs)
+                      sheet.update(range_name=f'G{n}',values=[[str(new.id)]],value_input_option='RAW')
+                      print('FOOD STACKED BUTTONS VERIFIED',row[0],new.id,when.isoformat(),'two rows',flush=True)
+                      await asyncio.sleep(12)
+                  print('ALL THREE DECEMBER POSTS VERIFIED')
               finally:
                   await user.disconnect()
           asyncio.run(main())
