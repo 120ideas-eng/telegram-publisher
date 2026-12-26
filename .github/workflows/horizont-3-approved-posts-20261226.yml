@@ -1,4 +1,4 @@
-name: Final HORIZONT verification with donations and cover match
+name: HORIZONT footer: verified distinct website articles
 on:
   push:
     branches: [horizont-3-approved-posts-20261226]
@@ -66,121 +66,37 @@ jobs:
               return sorted([(type(e).__name__,e.offset,e.length,str(getattr(e,'url',None))) for e in (es or []) if type(e).__name__ in ('MessageEntityBold','MessageEntityItalic','MessageEntityUnderline','MessageEntityStrike','MessageEntityTextUrl')])
           def entity_slice(t,e):
               return t.encode('utf-16-le')[e.offset*2:(e.offset+e.length)*2].decode('utf-16-le')
-          def rewrite(old,rid):
-              t=old.message.rstrip()
-              new=t.replace('—','–')
-              if rid in ('13','12'):
-                  new=new.replace('Будем рады встрече! 🌸','❤️ – приду!')
-              elif rid in CTAS and CTAS[rid] not in new:
-                  cta=CTAS[rid]
-                  if SIG in new:
-                      new=new.replace(SIG,cta+'\n\n'+SIG,1)
-                  elif 'Ваша команда HORIZONT' in new:
-                      new=new.replace('Ваша команда HORIZONT',cta+'\n\nВаша команда HORIZONT',1)
-                  elif '\n\n#' in new:
-                      new=new.replace('\n\n#','\n\n'+cta+'\n\n#',1)
-                  else:
-                      new+='\n\n'+cta
-              if SIG not in new:
-                  if 'Берлин на ладони' in new:
-                      new=new.replace('Берлин на ладони',SIG+'\n      '+SLOGAN+'\n\nБерлин на ладони',1)
-                  else:
-                      new+='\n\n'+SIG+'\n      '+SLOGAN+'\n\nБерлин на ладони\nwww.myBERLIN.online\nКалендарь мероприятий'
-              new=re.sub(r'(?m)^ *Люди • (?:Возможности • Идеи|Можливості • Ідеї)$','      '+SLOGAN,new)
-              # ensure blank line between signature and link block
-              new=re.sub(r'(?m)('+re.escape(SLOGAN)+r')\n(Берлин на ладони|Берлін на долоні)',r'\1\n\n\2',new)
-              donation='Добровольное пожертвование на развитие ферайна HORIZONT приветствуется.'
-              if '🎟 Участие бесплатное. '+donation in new:
-                  new=new.replace('🎟 Участие бесплатное. '+donation,'🎟 Участие бесплатное.\n      '+donation)
-              elif '💶 Участие бесплатное в рамках проекта HORIZONT' in new:
-                  new=new.replace('💶 Участие бесплатное в рамках проекта HORIZONT','🎟 Участие бесплатное.\n      '+donation)
-              elif rid=='7' and 'Добровільний внесок' not in new:
-                  new=new.replace('🎟 Безкоштовно','🎟 Участь безкоштовна.\n      Добровільний внесок на розвиток ферайну HORIZONT вітається.')
-              if UNITS(new)>1024:
-                  new=new.replace('Также обсудим расписание будущих занятий и сформируем учебную группу.','Обсудим расписание и сформируем учебную группу.')
-                  new=new.replace('Это возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и понять, интересно ли вам дальнейшее обучение.')
-                  new=new.replace('Вместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.','С аналитиком-прогнозистом Софией Пепениной познакомимся с китайской метафизикой, её школами и направлениями.')
-              # Enforce body, bilingual tags, reaction, signature in that order.
-              tags={
-                  '1':'#Берлин #НовыйГод\n#Berlin #Silvester',
-                  '13':'#Берлин #Метафизика\n#Berlin #Metaphysik',
-                  '12':'#Берлин #Метафизика\n#Berlin #Metaphysik',
-                  '6':'#Берлин #НовыйГод\n#Berlin #Neujahr',
-                  '7':'#Берлін #Психологія\n#Berlin #Psychologie',
-                  '14':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '2':'#Берлин #Знакомства\n#Berlin #Nachbarschaft',
-                  '9':'#Берлин #Психология\n#Berlin #Psychologie',
-                  '10':'#Берлин #Образование\n#Berlin #Bildung',
-                  '11':'#Берлин #Волонтёрство\n#Berlin #Ehrenamt',
-                  '15':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '16':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '17':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '18':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '19':'#Берлин #Общение\n#Berlin #Begegnung',
-                  '20':'#Берлин #Знакомства\n#Berlin #Nachbarschaft',
-                  '21':'#Берлин #ИтогиГода\n#Berlin #Vereinsleben',
-                  '22':'#Берлин #Образование\n#Berlin #Bildung'}
-              cta=CTAS.get(rid,{'13':'❤️ – приду!','12':'❤️ – приду!','10':'Ставьте сердечко, если вы хотели бы продолжить занятия вместе с нами. ❤️','21':'❤️ – если вы были с нами в этом году'}.get(rid,'❤️ – до встречи!'))
-              body,footer=new.split(SIG,1)
-              body=body.replace(cta,'')
-              body=re.sub(r'(?m)^#[^\n]*\n?','',body)
-              body=re.sub(r'\n{3,}','\n\n',body).strip()
-              new=body+'\n\n'+tags[rid]+'\n\n'+cta+'\n\n'+SIG+footer
-              if UNITS(new)>1024:
-                  new=new.replace('Также обсудим расписание будущих занятий и сформируем учебную группу.','Обсудим расписание и сформируем учебную группу.')
-                  new=new.replace('Это возможность познакомиться с новым для себя миром знаний, задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и обсудить дальнейшее обучение.')
-                  new=new.replace('Вместе с аналитиком-прогнозистом Софией Пепениной поговорим о том, что представляет собой китайская метафизика, познакомимся с различными школами и направлениями.','С аналитиком-прогнозистом Софией Пепениной познакомимся с китайской метафизикой, её школами и направлениями.')
-              if UNITS(new)>1024 and rid=='14':
-                  new=new.replace('Темы встреч объявим отдельно. Приходите! ❤️','Темы встреч объявим отдельно.')
-              if UNITS(new)>1024 and rid=='14':
-                  new=new.replace('Иногда хочется просто поговорить. О жизни, о том, что радует или тревожит, о книгах, отношениях и обо всём на свете.','Иногда хочется просто поговорить. О жизни, книгах, отношениях и обо всём на свете.')
-              if UNITS(new)>1024 and rid in ('13','12'):
-                  new=new.replace('Можно задать вопросы и понять, интересно ли вам дальнейшее обучение.','Можно задать вопросы и обсудить дальнейшее обучение.')
-                  new=new.replace('Вступительная лекция школы восточных учений Enoya','Вступительная лекция школы Enoya')
-              assert UNITS(new)<=1024,(rid,UNITS(new))
-              # Preserve old explicit formatting and links via matching blocks, even when prior text is shifted.
-              matcher=difflib.SequenceMatcher(None,t,new,autojunk=False)
-              mapping={}
-              for a,b,n in matcher.get_matching_blocks():
-                  for j in range(n): mapping[a+j]=b+j
-              es=[]
-              for e in old.entities or []:
+          def choose_articles():
+              import requests,random,xml.etree.ElementTree as ET
+              from urllib.parse import urlparse
+              from concurrent.futures import ThreadPoolExecutor
+              root=ET.fromstring(requests.get('https://myberlin.online/sitemap.xml',timeout=15).content)
+              categories={'germany-life','berlin-life','food','kinder','bildung','medicine','be-connected','geld','oeffi'}
+              urls=sorted({e.text.strip() for e in root.iter() if e.tag.split('}')[-1]=='loc' and e.text and urlparse(e.text.strip()).hostname=='myberlin.online' and len(urlparse(e.text.strip()).path.strip('/').split('/'))==2 and urlparse(e.text.strip()).path.strip('/').split('/')[0] in categories})
+              random.Random(26122026).shuffle(urls)
+              def check(url):
                   try:
-                      a=len(t.encode('utf-16-le')[:e.offset*2].decode('utf-16-le'))
-                      b=len(t.encode('utf-16-le')[:(e.offset+e.length)*2].decode('utf-16-le'))
-                  except UnicodeDecodeError: continue
-                  if a>=b or b>len(t): continue
-                  frag=t[a:b]
-                  if frag.strip() in (SLOGAN,'Люди • Можливості • Ідеї'): continue
-                  idx=mapping.get(a)
-                  if idx is None or new[idx:idx+len(frag)]!=frag:
-                      # match unchanged unique entities, never silently drop existing links
-                      idx=new.find(frag)
-                      if idx<0 or new.find(frag,idx+len(frag))>=0:
-                          if isinstance(e,types.MessageEntityTextUrl): raise RuntimeError('existing link cannot be preserved: '+frag)
-                          continue
-                  clone=copy.copy(e);clone.offset=UNITS(new[:idx]);clone.length=UNITS(frag);es.append(clone)
-              def add_link(label,url,at=None,replace=False):
-                  idx=new.find(label) if at is None else at
-                  if idx<0:return
-                  a=UNITS(new[:idx]);n=UNITS(label)
-                  found=[e for e in es if isinstance(e,(types.MessageEntityTextUrl,types.MessageEntityUrl)) and e.offset<a+n and a<e.offset+e.length]
-                  if found and not replace and any(isinstance(e,types.MessageEntityTextUrl) for e in found):return
-                  if found:
-                      for e in found:es.remove(e)
-                  es.append(types.MessageEntityTextUrl(offset=a,length=n,url=url))
-              idx=new.index(SLOGAN)
-              es.append(types.MessageEntityItalic(offset=UNITS(new[:idx]),length=UNITS(SLOGAN)))
-              for label,url in [('Берлин на ладони',FOLDER),('Берлін на долоні',FOLDER),('www.myBERLIN.online',ART),('Календарь мероприятий',CAL),('Календар заходів',CAL)]:
-                  idx=new.rfind(label)
-                  if idx>=0:add_link(label,url,idx,replace=(url in [FOLDER,CAL]))
-              if rid=='2':add_link('Календарь мероприятий HORIZONT',CAL)
-              if rid=='14' or rid in ('15','16','17','18','19'):
-                  for label,id in EVENTS.items():
-                      fragment='Пятница, '+label
-                      if fragment in new:add_link(fragment,'https://myberlin.online/?event='+id,replace=True)
+                      r=requests.get(url,timeout=12,allow_redirects=True)
+                      return url if r.status_code==200 and urlparse(r.url).path.rstrip('/')==urlparse(url).path.rstrip('/') and '<title>' in r.text.lower() else None
+                  except requests.RequestException:return None
+              valid=[]
+              with ThreadPoolExecutor(max_workers=6) as pool:
+                  for result in pool.map(check,urls[:60]):
+                      if result:valid.append(result)
+                      if len(valid)>=len(EXPECTED):break
+              assert len(valid)>=len(EXPECTED),'not enough verified distinct website articles'
+              return {str(row[0]): url for (_,row),url in zip(EXPECTED,valid)}
+          def rewrite(old,rid):
+              new=old.message
+              label='www.myBERLIN.online'
+              at=new.rfind(label);assert at>=0
+              a=UNITS(new[:at]);n=UNITS(label)
+              es=[copy.copy(e) for e in old.entities or [] if not (isinstance(e,(types.MessageEntityTextUrl,types.MessageEntityUrl)) and e.offset<a+n and a<e.offset+e.length)]
+              es.append(types.MessageEntityTextUrl(offset=a,length=n,url=ARTICLES[str(rid)]))
               es.sort(key=lambda e:(e.offset,-e.length))
               return new,es
+          ARTICLES=choose_articles()
+          print('VERIFIED ARTICLE MAP',ARTICLES,flush=True)
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
               sheet=gspread.authorize(creds).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840002)
@@ -262,7 +178,7 @@ jobs:
                           newrow=row[:];newrow[3]=txt;newrow[6]=str(new.id);newrow[8]=photo_url
                           write_rich(txt,entities,new.id,photo_url)
                           assert read(n)==newrow
-                          print('VERIFIED',rid,old_id,new.id,when.isoformat(),'UTF16',UNITS(txt),'two buttons, italic, CTA, links, cover',flush=True)
+                          print('VERIFIED',rid,old_id,new.id,when.isoformat(),'UTF16',UNITS(txt),'two buttons, exact caption and article URL, cover',flush=True)
                           await asyncio.sleep(10)
                       except Exception as x:
                           print('BLOCKED',rid,type(x).__name__,str(x),flush=True)
