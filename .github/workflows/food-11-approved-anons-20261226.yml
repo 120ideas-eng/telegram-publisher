@@ -57,6 +57,11 @@ jobs:
               return result
           
           
+          def normalize_entity_url(url):
+              # Telegram appends a slash to this exact bare HTTPS origin.
+              # Both forms resolve to the same URL; all other links stay byte-exact.
+              return "https://myberlin.online/" if url == "https://myberlin.online" else url
+
           def entity_signature(entities):
               kinds = {
                   MessageEntityBold: "bold",
@@ -66,7 +71,7 @@ jobs:
                   MessageEntityTextUrl: "link",
               }
               return canonical([
-                  (kinds[type(item)], item.offset, item.length, getattr(item, "url", ""))
+                  (kinds[type(item)], item.offset, item.length, normalize_entity_url(getattr(item, "url", "")))
                   for item in (entities or []) if type(item) in kinds
               ])
           
