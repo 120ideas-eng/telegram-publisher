@@ -1,0 +1,70 @@
+name: Food Guide – add approved cover to 2 January scheduled poll
+on:
+  push:
+    branches: [food-native-cover-first-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  cover:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-native-cover-first-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Edit only approved future poll ID 174
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+        run: |
+          python3 - <<'PY'
+          import asyncio,os
+          from datetime import datetime,timezone
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from photo_drive import find_photo_by_url
+          async def main():
+              client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await client.connect()
+                  assert await client.is_user_authorized()
+                  client.flood_sleep_threshold=0
+                  dest=await client.get_entity('BerlinFood')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='berlinfood'
+                  chan=await client.get_input_entity(dest)
+                  async def get_poll():
+                      msgs=(await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                      selected=[m for m in msgs if m.id==174]
+                      assert len(selected)==1
+                      return selected[0]
+                  m=await get_poll()
+                  assert isinstance(m.media,types.MessageMediaPoll)
+                  assert m.date==datetime(2027,1,2,5,10,tzinfo=timezone.utc) and m.date>datetime.now(timezone.utc)
+                  p=m.media.poll
+                  assert p.question.text=='🍏 Что вам хотелось бы изменить в своём питании в новом году?'
+                  assert not m.media.attached_media and not getattr(m.media.results,'total_voters',0)
+                  def sig(p):
+                      return (p.question.text,[(a.text.text,a.option) for a in p.answers],p.multiple_choice,p.public_voters,p.revoting_disabled,p.shuffle_answers)
+                  original=sig(p)
+                  photo=find_photo_by_url('https://drive.google.com/file/d/13CtUeVL7GSRokOALsHXyvlYSKcig2Z8v/view')
+                  assert photo and photo.getvalue()
+                  up=await client.upload_file(photo)
+                  # Convert uploaded image to reusable Telegram photo before editing.
+                  uploaded=await client(functions.messages.UploadMediaRequest(peer=chan,media=types.InputMediaUploadedPhoto(file=up)))
+                  assert isinstance(uploaded,types.MessageMediaPhoto) and isinstance(uploaded.photo,types.Photo)
+                  im=types.InputMediaPhoto(id=types.InputPhoto(id=uploaded.photo.id,access_hash=uploaded.photo.access_hash,file_reference=uploaded.photo.file_reference))
+                  await client(functions.messages.EditMessageRequest(peer=chan,id=m.id,media=types.InputMediaPoll(poll=p,attached_media=im),schedule_date=m.date))
+                  actual=await get_poll()
+                  assert actual.id==m.id and actual.date==m.date and sig(actual.media.poll)==original
+                  assert isinstance(actual.media.attached_media,types.MessageMediaPhoto) and actual.media.attached_media.photo.id==uploaded.photo.id
+                  print('POLL COVER VERIFIED',actual.id,actual.date.isoformat(),'same native poll, question/options/flags unchanged',flush=True)
+              finally:
+                  await client.disconnect()
+          asyncio.run(main())
+          PY
