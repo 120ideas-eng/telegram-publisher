@@ -1,0 +1,248 @@
+name: Food Guide – approved vertical buttons and date corrections
+on:
+  push:
+    branches: [food-layout-dates-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/food-layout-dates-20261226' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Correct 14 approved unpublished Food posts only
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import asyncio, hashlib, io, os, json, time, uuid
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from gspread.exceptions import APIError
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, Button, events, functions, types
+          from telethon.sessions import StringSession
+          from inline_buttons import bot_settings
+          from publisher_safety import parse_schedule
+          from photo_drive import find_photo_by_url
+          
+          EXPECTED=[{"postid":"5","old_id":"132","previous":"28.12.2026","target":"28.12.2026","time":"06:10:00","button_count":2},{"postid":"6","old_id":"133","previous":"31.12.2026","target":"31.12.2026","time":"06:10:00","button_count":2},{"postid":"11","old_id":"134","previous":"01.01.2027","target":"01.01.2027","time":"06:10:00","button_count":2},{"postid":"12","old_id":"135","previous":"03.01.2027","target":"03.01.2027","time":"06:10:00","button_count":2},{"postid":"13","old_id":"136","previous":"04.01.2027","target":"04.01.2027","time":"06:10:00","button_count":2},{"postid":"8","old_id":"137","previous":"6.1.2027","target":"6.1.2027","time":"6:10:00","button_count":2},{"postid":"14","old_id":"138","previous":"08.01.2027","target":"07.01.2027","time":"06:10:00","button_count":1},{"postid":"10","old_id":"141","previous":"13.1.2027","target":"13.1.2027","time":"6:10:00","button_count":2},{"postid":"7","old_id":"145","previous":"20.1.2027","target":"20.1.2027","time":"6:10:00","button_count":2},{"postid":"18","old_id":"146","previous":"22.01.2027","target":"22.01.2027","time":"06:10:00","button_count":2},{"postid":"19","old_id":"147","previous":"24.01.2027","target":"24.01.2027","time":"06:10:00","button_count":2},{"postid":"21","old_id":"149","previous":"27.01.2027","target":"26.01.2027","time":"06:10:00","button_count":1},{"postid":"22","old_id":"150","previous":"29.01.2027","target":"28.01.2027","time":"06:10:00","button_count":1},{"postid":"23","old_id":"151","previous":"31.01.2027","target":"31.01.2027","time":"06:10:00","button_count":2}]
+          TZ=ZoneInfo('Europe/Berlin')
+          def actual_pairs(msg):
+              rows=getattr(getattr(msg,'reply_markup',None),'rows',None) or []
+              return tuple((b.text,getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)) for r in rows for b in r.buttons)
+          def markup_matches(msg,pairs):
+              rows=getattr(getattr(msg,'reply_markup',None),'rows',None) or []
+              return len(rows)==len(pairs) and all(len(r.buttons)==1 for r in rows) and actual_pairs(msg)==tuple(pairs)
+          def sig(es): return sorted(bytes(e) for e in es or [])
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def safe_time(d): return (d-datetime.now(TZ)).total_seconds()>7200
+          def verify_row(sheet,n,expected): return (sheet.row_values(n)+['']*14)[:14]==expected
+          def positive_delete_ack(res,id):
+              u=list(getattr(res,'updates',[]) or [])
+              if getattr(res,'update',None) is not None: u.append(res.update)
+              a=[x for x in u if isinstance(x,types.UpdateDeleteScheduledMessages) and id in x.messages]
+              return len(a)==1 and not getattr(a[0],'sent_messages',None)
+          class LimitedHTTPClient(gspread.HTTPClient):
+              def __init__(self,*args,**kwargs):
+                  super().__init__(*args,**kwargs)
+                  self._last_request_at=0.0
+              def request(self,*args,**kwargs):
+                  for attempt in range(5):
+                      delay=1.6-(time.monotonic()-self._last_request_at)
+                      if delay>0: time.sleep(delay)
+                      self._last_request_at=time.monotonic()
+                      try: return super().request(*args,**kwargs)
+                      except APIError as exc:
+                          status=getattr(getattr(exc,'response',None),'status_code',None)
+                          if status!=429 or attempt==4: raise
+                          time.sleep(min(2**(attempt+1),30))
+          async def main():
+              api_id=int(os.environ['TELEGRAM_API_ID'])
+              api_hash=os.environ['TELEGRAM_API_HASH']
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
+              inlinebot=TelegramClient(StringSession(),api_id,api_hash)
+              pending=None
+              successes=[]
+              failed=[]
+              try:
+                  assert len(EXPECTED)==14 and len({r['postid'] for r in EXPECTED})==14
+                  assert len({r['old_id'] for r in EXPECTED})==14
+                  assert all(rec['button_count'] in (1,2) for rec in EXPECTED)
+                  await user.connect()
+                  user.flood_sleep_threshold=0
+                  assert await user.is_user_authorized(), 'user session unauthorized'
+                  dest=await user.get_entity('BerlinFood')
+                  assert isinstance(dest,types.Channel) and (dest.username or '').lower()=='berlinfood','wrong channel'
+                  chan=await user.get_input_entity(dest)
+                  rights=await user.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False)), 'no rights'
+                  token,name=bot_settings()
+                  inlinebot.flood_sleep_threshold=0
+                  await inlinebot.start(bot_token=token)
+                  bot=await inlinebot.get_me()
+                  assert bot.bot and (bot.username or '').lower()==name=='myberlin_media_bot','wrong bot'
+                  bot_entity=await user.get_input_entity(name)
+                  me=await user.get_me()
+                  credentials=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+                  sheet=gspread.authorize(credentials,http_client=LimitedHTTPClient).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840007)
+                  assert sheet.title=='7. Berlin Food Guide'
+                  assert sheet.row_values(1)[10:14]==['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2']
+                  async def queue():
+                      res=await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert hasattr(res,'messages'),'queue unavailable'
+                      return res.messages
+                  @inlinebot.on(events.InlineQuery)
+                  async def answer(event):
+                      p=pending
+                      if p is None or event.sender_id!=me.id or event.text!=p['nonce']: return
+                      p['photo'].seek(0)
+                      result=await event.builder.photo(p['photo'],id=p['nonce'],text=p['text'],parse_mode=None,buttons=[[Button.url(a,b)] for a,b in p['pairs']])
+                      result.send_message.entities=list(p['entities'])
+                      await event.answer([result],cache_time=0,private=True)
+                  for rec in EXPECTED:
+                      matches=[i for i,v in enumerate(sheet.col_values(1),1) if v==rec['postid']]
+                      assert len(matches)==1,'row ID missing or duplicated'
+                      n=matches[0]
+                      row=(sheet.row_values(n)+['']*14)[:14]
+                      assert row[6]==rec['old_id'] and row[1]==rec['target'] and row[2]==rec['time'],'unexpected row date or telegram ID'
+                      pairs=tuple(tuple(row[j:j+2]) for j in (10,12) if row[j])
+                      assert len(pairs)==rec['button_count'] and all(a and b and 'utm_' not in b.lower() for a,b in pairs),'incorrect button configuration'
+                      old_pairs=()
+                      postid=row[0]
+                      old_id=int(row[6])
+                      d=parse_schedule(row[1],row[2],TZ)
+                      previous=parse_schedule(rec['previous'],row[2],TZ)
+                      new_id=None
+                      new_photo_id=None
+                      old_photo_id=None
+                      old_via_bot_id=None
+                      old_sig=None
+                      old_bytes=None
+                      send_attempted=False
+                      deletion_attempted=False
+                      try:
+                          assert row[4]=='BerlinFood' and row[5]=='Запланировано' and row[6] and tuple(tuple(row[j:j+2]) for j in (10,12) if row[j])==pairs, 'not approved scheduled source'
+                          assert len(pairs) in (1,2) and safe_time(d),'invalid buttons or date too close'
+                          assert len(row[3].encode('utf-16-le'))//2<=1024,'caption too long'
+                          assert verify_row(sheet,n,row),'sheet row changed, stop this row'
+                          async def oldmatches(q):
+                              a=[m for m in q if m.id==old_id]
+                              return len(a)==1 and a[0].date in (d,previous) and a[0].message==row[3] and bool(a[0].photo) and (old_photo_id is None or a[0].photo.id==old_photo_id) and (old_sig is None or sig(a[0].entities)==old_sig) and (old_photo_id is None or a[0].via_bot_id==old_via_bot_id) and actual_pairs(a[0])==pairs
+                          def sameposts(q): return [m for m in q if m.message==row[3] and m.date in (d,previous)]
+                          async def newverify(m):
+                              if m.id!=new_id or m.message!=row[3] or m.date!=d or not m.photo or m.photo.id!=new_photo_id or m.via_bot_id!=bot.id or sig(m.entities)!=old_sig or not markup_matches(m,pairs): return False
+                              b=await user.download_media(m,bytes)
+                              return isinstance(b,bytes) and digest(b)==digest(old_bytes)
+                          async def rollback_new(q):
+                              # Only own newly scheduled candidate, never normal message deletion.
+                              if not safe_time(d) or not await oldmatches(q):
+                                  print('REVIEW rollback unsafe',postid,old_id,new_id);return False
+                              matches=[m for m in sameposts(q) if m.id!=old_id and m.via_bot_id==bot.id and markup_matches(m,pairs)]
+                              if new_id is not None: matches=[m for m in matches if m.id==new_id]
+                              if not matches:
+                                  return len(sameposts(q))==1
+                              if len(matches)!=1:
+                                  print('REVIEW ambiguous new copies',postid,old_id,new_id);return False
+                              mid=matches[0].id
+                              res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                              q2=await queue()
+                              ok=positive_delete_ack(res,mid) and not any(m.id==mid for m in q2) and await oldmatches(q2) and len(sameposts(q2))==1
+                              print('ROLLBACK',postid,'new only',mid,'confirmed' if ok else 'NOT confirmed')
+                              return ok
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'original absent/changed or duplicate'
+                          old=next(m for m in q if m.id==old_id)
+                          if old.date==d and markup_matches(old,pairs):
+                              successes.append((postid,old_id,old_id));print('PASS already correct',postid,old_id);continue
+                          old_photo_id=old.photo.id
+                          old_via_bot_id=old.via_bot_id
+                          entities=list(old.entities or [])
+                          old_sig=sig(entities)
+                          old_bytes=await user.download_media(old,bytes)
+                          assert isinstance(old_bytes,bytes) and old_bytes,'original photo unavailable'
+                          photo=find_photo_by_url(row[8])
+                          assert photo and photo.getvalue(),'source photo missing'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before inline query'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed'
+                          nonce='publisher-'+uuid.uuid4().hex
+                          pending={'nonce':nonce,'photo':photo,'text':row[3],'pairs':pairs,'entities':entities}
+                          try:
+                              results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=bot_entity,peer=chan,query=nonce,offset='')),timeout=60)
+                          finally:
+                              pending=None
+                          assert len(results.results)==1,'unexpected inline result count'
+                          selected=results.results[0]
+                          assert selected.id==nonce and getattr(selected,'photo',None),'inline photo missing'
+                          payload=selected.send_message
+                          assert payload.message==row[3] and sig(payload.entities)==old_sig and markup_matches(payload,pairs),'inline payload differs'
+                          assert safe_time(d) and verify_row(sheet,n,row),'row changed before send'
+                          q=await queue()
+                          assert await oldmatches(q) and len(sameposts(q))==1,'queue changed before send'
+                          send_attempted=True
+                          response=await user(functions.messages.SendInlineBotResultRequest(peer=chan,query_id=results.query_id,id=selected.id,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=d))
+                          u=list(getattr(response,'updates',[]) or [])
+                          if getattr(response,'update',None) is not None: u.append(response.update)
+                          created=[x.message for x in u if isinstance(x,types.UpdateNewScheduledMessage)]
+                          assert len(created)==1,'new scheduled acknowledgment absent'
+                          new_id=created[0].id
+                          new_photo_id=selected.photo.id
+                          assert getattr(created[0].photo,'id',None)==new_photo_id,'scheduled photo ID differs'
+                          q=await queue(); new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]),'new photo SHA, text, date, entities, or buttons mismatch'
+                          assert await oldmatches(q) and len(sameposts(q))==2,'old changed or unexpected duplicates'
+                          assert verify_row(sheet,n,row) and safe_time(d),'row changed before original removal'
+                          q=await queue();new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and await oldmatches(q) and len(sameposts(q))==2 and safe_time(d),'last verification failed'
+                          print('VERIFIED',postid,old_id,'->',new_id,'photo SHA',digest(old_bytes),'entities',len(entities),'date',d.isoformat())
+                          deletion_attempted=True
+                          res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[old_id]))
+                          q=await queue()
+                          assert positive_delete_ack(res,old_id) and not any(m.id==old_id for m in q),'old deletion acknowledgment or queue mismatch'
+                          new=[m for m in q if m.id==new_id]
+                          assert len(new)==1 and await newverify(new[0]) and len(sameposts(q))==1,'new not unique after removal'
+                          assert verify_row(sheet,n,row),'sheet row changed after Telegram verification; manual reconciliation'
+                          expected=list(row);expected[6]=str(new_id);expected[9]=''
+                          sheet.batch_update([{'range':f'G{n}','values':[[str(new_id)]]},{'range':f'J{n}','values':[['']]}],value_input_option='RAW')
+                          assert verify_row(sheet,n,expected),'table read-back mismatch'
+                          successes.append((postid,old_id,new_id))
+                          print('PASS',postid,old_id,new_id,d.isoformat(),'photo unchanged, exact entities,',len(pairs),'buttons, sheet verified, 1 scheduled')
+                      except Exception as exc:
+                          pending=None
+                          reason=str(exc) if isinstance(exc,AssertionError) else type(exc).__name__
+                          print('FAIL',postid,old_id,new_id,reason)
+                          if send_attempted and not deletion_attempted:
+                              try:
+                                  q=await queue()
+                                  if not await rollback_new(q):
+                                      print('REVIEW',postid,'new send/rollback outcome uncertain, inspect queue before retry')
+                              except Exception as re:
+                                  print('REVIEW',postid,'new rollback uncertain',type(re).__name__)
+                          if deletion_attempted:
+                              print('REVIEW',postid,'original deletion attempted; never retry automatically; inspect IDs',old_id,new_id)
+                          failed.append((postid,old_id,new_id,reason))
+                          print('STOP after unexpected issue; no additional rows mutated')
+                          break
+                      await asyncio.sleep(12)
+                  print('BATCH_RESULT',json.dumps({'success':successes,'failed':failed,'remaining':[r['postid'] for r in EXPECTED if r['postid'] not in {x[0] for x in successes+failed}]},ensure_ascii=False))
+                  if failed or len(successes)!=len(EXPECTED): raise RuntimeError('One or more approved rows not completed; see exact IDs, do not rerun without read-only reconciliation')
+              finally:
+                  pending=None
+                  await inlinebot.disconnect()
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
