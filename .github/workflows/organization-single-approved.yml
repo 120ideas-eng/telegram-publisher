@@ -29,6 +29,7 @@ jobs:
           s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
           s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
           s='\n'.join(line for line in s.split('\n') if 'EXPECTED ENTITIES' not in line and 'ACTUAL ENTITIES' not in line)
+          s=s.replace("raise RuntimeError('Inline content differs before send')", "print('Inline result diagnostics: caption units', len(payload.message.encode('utf-16-le'))//2, len(content.encode('utf-16-le'))//2, 'text equal', payload.message==content, 'entities equal', entity_signature(payload.entities)==entity_signature(entities), 'buttons equal', markup_matches(payload,pairs)); raise RuntimeError('Inline content differs before send')")
           p.write_text(s)
           PY
           python3 -m py_compile inline_buttons.py
@@ -150,6 +151,8 @@ jobs:
           try:asyncio.run(main())
           except Exception as exc:
               wait=flood_seconds(exc)
+              known={'Production bot identity mismatch','Unexpected inline result count','Inline photo result missing','Inline content differs before send','Row/format/time changed before inline send','Scheduled ID not confirmed in send acknowledgment','Scheduled photo ID differs'}
+              if str(exc) in known:print('Known preflight check:',str(exc),flush=True)
               print('Stopped safely:',type(exc).__name__,'line',next((f.lineno for f in reversed(traceback.extract_tb(exc.__traceback__)) if f.filename=='<stdin>'),0),'HTTP',getattr(getattr(exc,'response',None),'status_code',None),'FloodWait' if wait is not None else '',flush=True)
               raise SystemExit(75 if wait is not None else 1)
           PY
