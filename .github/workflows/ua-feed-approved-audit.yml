@@ -42,7 +42,7 @@ jobs:
           PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
         run: |
           python3 - <<'PY'
-          import asyncio,json,os,io,logging,hashlib
+          import asyncio,json,os,io,logging,hashlib,traceback
           from datetime import datetime
           from zoneinfo import ZoneInfo
           import gspread
@@ -85,7 +85,7 @@ jobs:
               sheet=gs.open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840006)
               assert sheet.title=='6. інфо-стрічка' and sheet.row_values(1)[10:14]==KEYS
               def read(n):return (sheet.row_values(n)+['']*14)[:14]
-              records=[(n,(r+['']*14)[:14]) for n,r in enumerate(sheet.get_all_values(),start=1) if n>1 and len(r)>6 and r[4].strip('@').lower()=='de_ua_live' and r[5]=='Запланировано']
+              records=[(n,(r+['']*14)[:14]) for n,r in enumerate(sheet.get_all_values(),start=1) if n>1 and len(r)>6 and r[4].strip('@').lower()=='de_ua_live' and r[5]=='Запланировано' and parse_schedule(r[1],r[2],TZ)>datetime.now(TZ)]
               assert len(records)==16 and len({r[0] for n,r in records})==16 and len({r[6] for n,r in records})==16
               plans=[]
               for n,row in records:
@@ -187,6 +187,6 @@ jobs:
           try:asyncio.run(main())
           except Exception as exc:
               wait=flood_seconds(exc)
-              print('Stopped safely:',type(exc).__name__,'FloodWait' if wait is not None else '',flush=True)
+              print('Stopped safely:',type(exc).__name__,'line',traceback.extract_tb(exc.__traceback__)[-1].lineno,'FloodWait' if wait is not None else '',flush=True)
               raise SystemExit(75 if wait is not None else 1)
           PY
