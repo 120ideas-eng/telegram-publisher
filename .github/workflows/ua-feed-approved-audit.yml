@@ -1,0 +1,192 @@
+name: Repair approved stacked buttons
+on:
+  push:
+    branches: [ua-feed-approved-audit-20261228]
+    paths: ['.github/workflows/ua-feed-approved-audit.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ua-feed-approved-audit-20261228' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt Pillow
+      - name: Configure stacked markup in isolated checkout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('inline_buttons.py');s=p.read_text()
+          a=s.index('    if len(rows) != 1:');b=s.index('    for btn,',a)
+          s=s[:a]+'''    if len(rows) != len(pairs) or any(len(row.buttons)!=1 for row in rows):
+                  return False
+              buttons = [row.buttons[0] for row in rows]
+          '''+s[b:]
+          s=s.replace('buttons=[Button.url(a,b) for a,b in pairs]','buttons=[[Button.url(a,b)] for a,b in pairs]')
+          s=s.replace('bot=TelegramClient(StringSession(),','bot=TelegramClient(os.path.join(os.environ["RUNNER_TEMP"],"approved-inline-bot"),')
+          s='\n'.join(line for line in s.split('\n') if 'EXPECTED ENTITIES' not in line and 'ACTUAL ENTITIES' not in line)
+          p.write_text(s)
+          PY
+          python3 -m py_compile inline_buttons.py
+      - name: Verify and repair scoped scheduled posts
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
+        run: |
+          python3 - <<'PY'
+          import asyncio,json,os,io,logging,hashlib
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          from inline_buttons import send_inline_photo,markup_matches,button_config,bot_settings
+          from publisher_safety import parse_schedule,flood_seconds
+          from rich_text import read_cell,entity_specs,canonical
+          from PIL import Image,ImageChops,ImageStat
+          logging.disable(logging.CRITICAL)
+          TZ=ZoneInfo('Europe/Berlin')
+          MANUAL={types.MessageEntityBold:'bold',types.MessageEntityItalic:'italic',types.MessageEntityUnderline:'underline',types.MessageEntityStrike:'strike',types.MessageEntityTextUrl:'link'}
+          REVERSE={v:k for k,v in MANUAL.items()}
+          LABELS=('@ Німеччина: інформаційна стрічка','@ Теперь я живу в Берлине','@ www.myBERLIN.online')
+          KEYS=['Текст кнопки','Ссылка кнопки','Текст кнопки 2','Ссылка кнопки 2']
+          def sig(es):
+              return canonical((MANUAL[type(e)],e.offset,e.length,str(getattr(e,'url',''))) for e in es or [] if type(e) in MANUAL)
+          def units(s):return len(s.encode('utf-16-le'))//2
+          def core(s):
+              body,sep,foot=s.rpartition('\n\n')
+              lines=foot.splitlines()
+              assert sep and len(lines)==3 and all(x.endswith(' '+v) for x,v in zip(lines,LABELS))
+              return body
+          def core_sig(s,es):return tuple(e for e in sig(es) if e[1]+e[2]<=units(core(s)))
+          def fingerprint(row,cell):
+              update=list(row);update[6]='';update[9]=''
+              return hashlib.sha256(json.dumps([update,cell],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+          def safe_time(t):return (t-datetime.now(TZ)).total_seconds()>7200
+          def cover_diff(a,b):
+              def norm(v):
+                  im=Image.open(io.BytesIO(v)).convert('RGB');ratio=im.width/im.height
+                  return ratio,im.resize((256,256))
+              ar,ai=norm(a);br,bi=norm(b)
+              return abs(ar-br)<.005 and sum(ImageStat.Stat(ImageChops.difference(ai,bi)).mean)/3<7
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              gs=gspread.authorize(creds)
+              # Spreadsheet and route are already the standard configuration in publisher.py.
+              sheet=gs.open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840006)
+              assert sheet.title=='6. інфо-стрічка' and sheet.row_values(1)[10:14]==KEYS
+              def read(n):return (sheet.row_values(n)+['']*14)[:14]
+              records=[(n,(r+['']*14)[:14]) for n,r in enumerate(sheet.get_all_values(),start=1) if n>1 and len(r)>6 and r[4].strip('@').lower()=='de_ua_live' and r[5]=='Запланировано']
+              assert len(records)==16 and len({r[0] for n,r in records})==16 and len({r[6] for n,r in records})==16
+              plans=[]
+              for n,row in records:
+                  assert row[6].isdigit() and row[0].isdigit() and row[8] and row[9] in ('','Обновить')
+                  when=parse_schedule(row[1],row[2],TZ)
+                  assert safe_time(when)
+                  cell=read_cell(sheet,n);specs=entity_specs(cell,row[3])
+                  ents=[REVERSE[k](o,l,u) if k=='link' else REVERSE[k](o,l) for k,o,l,u in specs]
+                  assert units(row[3])<=1024
+                  body=core(row[3])
+                  suffix=row[3][len(body)+2:].splitlines()
+                  assert len(set(x[:-(len(v)+1)] for x,v in zip(suffix,LABELS)))==1
+                  pairs=button_config(dict(zip(KEYS,row[10:14])))
+                  assert len(pairs)==2 and all(u.startswith(('https://t.me/','https://myberlin.online/')) and 'utm_' not in u for _,u in pairs)
+                  plans.append((n,row,when,ents,fingerprint(row,cell),pairs))
+              user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  dest=await user.get_entity('De_Ua_live')
+                  assert isinstance(dest,types.Channel) and dest.username.lower()=='de_ua_live'
+                  perm=await user.get_permissions(dest,'me')
+                  assert perm.is_creator or (perm.is_admin and getattr(perm.participant.admin_rights,'post_messages',False))
+                  chan=await user.get_input_entity(dest)
+                  bot_entity=await user.get_entity(bot_settings()[1]);assert bot_entity.bot and bot_entity.username.lower()=='myberlin_media_bot'
+                  async def queue():return (await user(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))).messages
+                  def same(row,n,fp):
+                      return read(n)==row and fingerprint(row,read_cell(sheet,n))==fp
+                  def exact(msg,text,when,ents,pairs):
+                      return msg.message==text and msg.date==when and msg.photo and msg.via_bot_id==bot_entity.id and sig(msg.entities)==sig(ents) and markup_matches(msg,pairs)
+                  async def delete(mid):
+                      res=await user(functions.messages.DeleteScheduledMessagesRequest(peer=chan,id=[mid]))
+                      updates=list(getattr(res,'updates',[]) or [])
+                      if getattr(res,'update',None) is not None:updates.append(res.update)
+                      assert any(isinstance(u,types.UpdateDeleteScheduledMessages) and mid in u.messages and not getattr(u,'sent_messages',None) for u in updates)
+                  initial=await queue();expected={m.id for m in initial}
+                  assert len(initial)==len(expected)
+                  # Full read-only preflight of all rows; no mutations if any is inconsistent.
+                  for n,row,when,ents,fp,pairs in plans:
+                      old=next(m for m in initial if m.id==int(row[6]))
+                      assert old.date==when and old.photo and core(old.message)==core(row[3]) and core_sig(old.message,old.entities)==core_sig(row[3],ents)
+                      assert not any(m.id!=old.id and m.date==when and m.message==row[3] for m in initial)
+                      assert same(row,n,fp)
+                      assert not sheet.get_note(f'G{n}')
+                  print('Preflight: all 16 existing scheduled rows matched.')
+                  confirmed=0
+                  for n,row,when,ents,fp,pairs in plans:
+                      mid=int(row[6]);old=next(m for m in await queue() if m.id==mid)
+                      assert same(row,n,fp) and safe_time(when)
+                      assert {m.id for m in await queue()}==expected
+                      if exact(old,row[3],when,ents,pairs):
+                          sheet.update_acell(f'J{n}','')
+                          assert read(n)[9]==''
+                          confirmed+=1
+                          continue
+                      raw=await user.download_media(old,bytes);assert raw
+                      # Private cell note is a durable fail-closed journal. Never blindly retry.
+                      note=f'Publisher repair intent; old={mid}; fingerprint={fp}'
+                      sheet.update_note(f'G{n}',note)
+                      assert sheet.get_note(f'G{n}')==note
+                      photo=io.BytesIO(raw);photo.name='scheduled-cover.jpg'
+                      candidate=await send_inline_photo(user,chan,row[3],photo,when,ents,pairs,lambda:same(row,n,fp) and safe_time(when),sig)
+                      new_id=candidate.id
+                      assert new_id!=mid and new_id not in expected
+                      sheet.update_note(f'G{n}',note+f'; candidate={new_id}')
+                      assert sheet.get_note(f'G{n}')==note+f'; candidate={new_id}'
+                      q=await queue();new=next(m for m in q if m.id==new_id)
+                      try:
+                          assert {m.id for m in q}==expected|{new_id}
+                          assert exact(new,row[3],when,ents,pairs)
+                          actual=await user.download_media(new,bytes);assert actual and cover_diff(raw,actual)
+                          assert same(row,n,fp) and safe_time(when)
+                      except Exception:
+                          if {m.id for m in await queue()}==expected|{new_id} and safe_time(when):
+                              await delete(new_id);assert {m.id for m in await queue()}==expected
+                              sheet.update_note(f'G{n}','')
+                          raise
+                      await delete(mid)
+                      expected.remove(mid);expected.add(new_id)
+                      q=await queue()
+                      assert {m.id for m in q}==expected and exact(next(m for m in q if m.id==new_id),row[3],when,ents,pairs)
+                      assert same(row,n,fp)
+                      sheet.batch_update([{'range':f'G{n}','values':[[str(new_id)]]},{'range':f'J{n}','values':[['']]}])
+                      wanted=list(row);wanted[6]=str(new_id);wanted[9]=''
+                      assert read(n)==wanted and fingerprint(wanted,read_cell(sheet,n))==fp
+                      sheet.update_note(f'G{n}','')
+                      confirmed+=1
+                      print('Verified scheduled repair:',confirmed,'of',len(plans),flush=True)
+                      await asyncio.sleep(4)
+                  final=await queue()
+                  assert {m.id for m in final}==expected and confirmed==16
+                  for n,_,when,ents,fp,pairs in plans:
+                      r=read(n);m=next(m for m in final if m.id==int(r[6]))
+                      assert exact(m,r[3],when,ents,pairs) and not r[9] and fingerprint(r,read_cell(sheet,n))==fp
+                  print('Verified 16 scheduled posts and 32 stacked URL buttons; no extra queued messages.')
+              finally:
+                  await user.disconnect()
+          try:asyncio.run(main())
+          except Exception as exc:
+              wait=flood_seconds(exc)
+              print('Stopped safely:',type(exc).__name__,'FloodWait' if wait is not None else '',flush=True)
+              raise SystemExit(75 if wait is not None else 1)
+          PY
