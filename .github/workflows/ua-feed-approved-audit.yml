@@ -42,7 +42,8 @@ jobs:
           PUBLISHER_INLINE_BOT_USERNAME: myberlin_media_bot
         run: |
           python3 - <<'PY'
-          import asyncio,json,os,io,logging,hashlib,traceback
+          import asyncio,json,os,io,logging,hashlib,traceback,time
+          from gspread.exceptions import APIError
           from datetime import datetime
           from zoneinfo import ZoneInfo
           import gspread
@@ -78,9 +79,21 @@ jobs:
                   return ratio,im.resize((256,256))
               ar,ai=norm(a);br,bi=norm(b)
               return abs(ar-br)<.005 and sum(ImageStat.Stat(ImageChops.difference(ai,bi)).mean)/3<7
+          class LimitedHTTPClient(gspread.HTTPClient):
+              def __init__(self,*a,**kw):
+                  super().__init__(*a,**kw);self.last=0
+              def request(self,*a,**kw):
+                  for i in range(5):
+                      delay=1.6-(time.monotonic()-self.last)
+                      if delay>0:time.sleep(delay)
+                      self.last=time.monotonic()
+                      try:return super().request(*a,**kw)
+                      except APIError as exc:
+                          if getattr(exc.response,'status_code',None)!=429 or i==4:raise
+                          time.sleep(min(2**(i+1),30))
           async def main():
               creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets'])
-              gs=gspread.authorize(creds)
+              gs=gspread.authorize(creds,http_client=LimitedHTTPClient)
               # Spreadsheet and route are already the standard configuration in publisher.py.
               sheet=gs.open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo').get_worksheet_by_id(840006)
               assert sheet.title=='6. інфо-стрічка' and sheet.row_values(1)[10:14]==KEYS
@@ -187,6 +200,6 @@ jobs:
           try:asyncio.run(main())
           except Exception as exc:
               wait=flood_seconds(exc)
-              print('Stopped safely:',type(exc).__name__,'line',traceback.extract_tb(exc.__traceback__)[-1].lineno,'FloodWait' if wait is not None else '',flush=True)
+              print('Stopped safely:',type(exc).__name__,'line',next((f.lineno for f in reversed(traceback.extract_tb(exc.__traceback__)) if f.filename=='<stdin>'),0),'HTTP',getattr(getattr(exc,'response',None),'status_code',None),'FloodWait' if wait is not None else '',flush=True)
               raise SystemExit(75 if wait is not None else 1)
           PY
