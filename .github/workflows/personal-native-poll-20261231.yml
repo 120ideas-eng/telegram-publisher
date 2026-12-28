@@ -1,0 +1,107 @@
+name: Personal channel – approved scheduled native poll
+on:
+  push:
+    branches: [personal-native-poll-20261231]
+    paths: ['.github/workflows/personal-native-poll-20261231.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  schedule:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/personal-native-poll-20261231' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Schedule and verify only the approved poll
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+        run: |
+          python3 - <<'PY'
+          import asyncio, inspect, os, json, hashlib
+          from datetime import datetime, timezone, timedelta
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient, functions, types
+          from telethon.sessions import StringSession
+
+          async def main():
+              creds=Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']), scopes=['https://www.googleapis.com/auth/spreadsheets'])
+              ws=gspread.authorize(creds).open_by_key('1njjMniA6hXP0flAs8PXStT1ZDJmKhLLXR27vEAv8AeM').get_worksheet_by_id(840912)
+              rows=ws.get('A1:B16')
+              digest=hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+              assert digest=='a975fb29f2e39ce73f368558fb6feb8ec523cde0682440c7bd377a6eb8b1a0c4', 'Input changed after approval'
+              data=dict(rows[1:])
+              dest_name=data[rows[1][0]]
+              target=datetime.fromisoformat(data[rows[2][0]]).astimezone(timezone.utc)
+              marker=data[rows[3][0]]
+              approved=[r[1] for r in rows[4:14]]
+              assert len(approved)==10 and len(set(approved))==10
+              assert dest_name.lower()=='myberlin_online' and target==datetime(2026,12,31,4,11,tzinfo=timezone.utc)
+              assert target>datetime.now(timezone.utc)
+              client=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+              try:
+                  await client.connect()
+                  assert await client.is_user_authorized(), 'Session unavailable'
+                  client.flood_sleep_threshold=0
+                  dest=await client.get_entity(dest_name)
+                  assert isinstance(dest,types.Channel) and dest.username.lower()==dest_name.lower() and dest.broadcast
+                  chan=await client.get_input_entity(dest)
+                  rights=await client.get_permissions(dest,'me')
+                  assert rights.is_creator or (rights.is_admin and getattr(rights.participant.admin_rights,'post_messages',False))
+                  async def queue():
+                      result=await client(functions.messages.GetScheduledHistoryRequest(peer=chan,hash=0))
+                      assert len(result.messages)==getattr(result,'count',len(result.messages)), 'Queue response incomplete'
+                      return list(result.messages)
+                  def question(msg):
+                      q=getattr(getattr(getattr(msg,'media',None),'poll',None),'question',None)
+                      return getattr(q,'text',q)
+                  def verify(msg):
+                      p=msg.media.poll
+                      assert msg.date==target and question(msg)==marker
+                      assert p.multiple_choice and not p.public_voters
+                      assert [getattr(a.text,'text',a.text) for a in p.answers]==approved
+                      assert not getattr(p,'quiz',False)
+                  current=await queue()
+                  previous=[m for m in current if target-timedelta(minutes=1)<=m.date<target and getattr(m,'message','')]
+                  assert previous, 'Previous scheduled message not found'
+                  matches=[m for m in current if question(m)==marker]
+                  if matches:
+                      assert len(matches)==1
+                      verify(matches[0])
+                      result=matches[0]
+                      outcome='already scheduled'
+                  else:
+                      assert not any(target<=m.date<target+timedelta(minutes=1) for m in current), 'Requested minute has another message'
+                      fields=inspect.signature(types.Poll).parameters
+                      assert 'multiple_choice' in fields and 'public_voters' in fields
+                      opts={'id':0,'question':types.TextWithEntities(marker,[]),'answers':[types.PollAnswer(text=types.TextWithEntities(s,[]),option=bytes([i])) for i,s in enumerate(approved)],'multiple_choice':True,'public_voters':False}
+                      if 'hash' in fields: opts['hash']=0
+                      if 'revoting_disabled' in fields: opts['revoting_disabled']=False
+                      if 'shuffle_answers' in fields: opts['shuffle_answers']=False
+                      media=types.InputMediaPoll(poll=types.Poll(**opts))
+                      await client(functions.messages.SendMediaRequest(peer=chan,media=media,message='',schedule_date=target,random_id=int.from_bytes(os.urandom(8),'little',signed=True)))
+                      matches=[m for m in await queue() if question(m)==marker]
+                      assert len(matches)==1, 'Scheduled poll not uniquely confirmed'
+                      result=matches[0]
+                      verify(result)
+                      outcome='scheduled and verified'
+                  prior_text='\n\n'.join(str(m.message) for m in previous)
+                  ws.update(range_name='A18:B24',values=[['Статус',outcome],['Telegram ID',str(result.id)],['Дата',str(result.date)],['Опции','10 verified'],['Анонимность и множественность','verified'],['Предыдущий пост (ID)',','.join(str(m.id) for m in previous)],['Предыдущий пост (текст)',prior_text]],value_input_option='RAW')
+                  print('APPROVED NATIVE POLL SCHEDULED AND VERIFIED',flush=True)
+              finally:
+                  await client.disconnect()
+          try:
+              asyncio.run(main())
+          except Exception as exc:
+              print('POLL VERIFICATION FAILED:',type(exc).__name__,flush=True)
+              if isinstance(exc,AssertionError):
+                  print(str(exc),flush=True)
+              raise SystemExit(1)
+          PY
