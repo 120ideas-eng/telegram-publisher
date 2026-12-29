@@ -37,11 +37,9 @@ def markup_matches(message,pairs):
         return True
     markup = getattr(message,'reply_markup',None)
     rows = getattr(markup,'rows',None) or []
-    if len(rows) != 1:
+    if len(rows) != len(pairs) or any(len(getattr(r,'buttons',[]) or []) != 1 for r in rows):
         return False
-    buttons = getattr(rows[0],'buttons',None) or []
-    if len(buttons) != len(pairs):
-        return False
+    buttons = [r.buttons[0] for r in rows]
     for btn,(label,url) in zip(buttons,pairs):
         payload = getattr(btn,'type',None)
         actual = getattr(btn,'url',None) or getattr(payload,'url',None)
@@ -77,7 +75,7 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
             if event.sender_id!=me.id or event.text!=nonce:
                 return
             photo.seek(0)
-            result=await event.builder.photo(photo,id=nonce,text=content,parse_mode=None,buttons=[Button.url(a,b) for a,b in pairs])
+            result=await event.builder.photo(photo,id=nonce,text=content,parse_mode=None,buttons=[[Button.url(a,b)] for a,b in pairs])
             result.send_message.entities=list(entities or [])
             await event.answer([result],cache_time=0,private=True)
         results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=channel,query=nonce,offset='')),timeout=60)

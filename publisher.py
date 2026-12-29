@@ -102,6 +102,9 @@ sheet = client.open_by_key(
     "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
 ).get_worksheet_by_id(sheet_id)
 print(f"WORKSHEET: {sheet.title}")
+assert sheet_id == 840002 and sheet.title == "2. HORIZONT", "Wrong destination"
+assert str(sheet.acell("A27").value) == "26" and str(sheet.acell("B27").value) == "04.01.2027", "Donor row changed"
+assert str(sheet.acell("B28").value) in ("30.12.2026", "30.12.2026") and str(sheet.acell("E28").value) == "HorizontHilfe" and str(sheet.acell("K28").value) == "Зареєструватися", "Invitation row changed"
 
 rows = sheet.get_all_records(numericise_ignore=["all"])
 expected_channel = ROUTES[sheet_id].lower()
@@ -146,6 +149,8 @@ next_id = max(
 ) + 1
 
 for number, row in enumerate(rows, start=2):
+    if number not in (27, 28):
+        continue
     if action_value(row):
         continue
     needs_preparation = str(row.get("Текст", "") or "").strip() and (not row["ID"] or (not row["Статус"] and not row["Telegram ID"]))
@@ -253,6 +258,8 @@ try:
     # Explicit actions are handled before regular reconciliation. A pending action
     # must never fall through to the ordinary sending/reconciliation path.
     for number, row in enumerate(rows, start=2):
+        if number not in (27, 28):
+            continue
         if action_value(row):
             raw_id = str(row.get("Telegram ID", "") or "")
             if raw_id.isdecimal() and sum(
@@ -273,6 +280,8 @@ try:
     scheduled_queue = None
     # Сверяем уже запланированные сообщения с таблицей.
     for number, row in enumerate(rows, start=2):
+        if number not in (27, 28):
+            continue
         if action_value(row) or row["Статус"] != "Запланировано" or not row["Telegram ID"]:
             continue
 
@@ -440,6 +449,8 @@ try:
     # legacy row again. Normal «Готов» rows may send only after duplicate checks.
     ordered = sorted(enumerate(rows, 2), key=lambda item: item[1].get("Статус") != "Отправляется")
     for number, row in ordered:
+        if number not in (27, 28):
+            continue
         if action_value(row) or row["Статус"] not in ("Готов", "Отправляется"):
             continue
         interrupted = row["Статус"] == "Отправляется"
