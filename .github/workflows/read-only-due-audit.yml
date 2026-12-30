@@ -1,0 +1,82 @@
+name: Read-only audit due Telegram IDs
+on:
+  push:
+    branches: [read-only-due-audit-20261230]
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/read-only-due-audit-20261230' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Read only two channels and rows
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - <<'PY'
+          import os,json,asyncio
+          from datetime import datetime,timezone
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon import TelegramClient,functions,types
+          from telethon.sessions import StringSession
+          TZ=ZoneInfo("Europe/Berlin")
+          async def main():
+              sh=gspread.authorize(Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])).open_by_key("1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo")
+              user=TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]),int(os.environ["TELEGRAM_API_ID"]),os.environ["TELEGRAM_API_HASH"])
+              try:
+                  await user.connect()
+                  assert await user.is_user_authorized()
+                  user.flood_sleep_threshold=0
+                  cfg=await user(functions.help.GetConfigRequest())
+                  print("SERVER",cfg.date.isoformat(),"Berlin",cfg.date.astimezone(TZ).isoformat(),"runner UTC",datetime.now(timezone.utc).isoformat(),flush=True)
+                  for username,gid,row_id,fixed_id,heading in [
+                      ("HorizontHilfe",840002,"27",430,"За день до Нового року"),
+                      ("myBerlin_online",840001,"14",3231,"Человеку и в толпе бывает одиноко")
+                  ]:
+                      sheet=sh.get_worksheet_by_id(gid)
+                      rows=sheet.get("A1:N80")
+                      row=[r for r in rows if r and r[0]==row_id]
+                      assert len(row)==1
+                      r=row[0]
+                      text=r[3]
+                      print("SHEET",username,"id",row_id,"date",r[1],r[2],"tg",r[6],"status",r[5],flush=True)
+                      ent=await user.get_entity(username)
+                      assert isinstance(ent,types.Channel) and ent.username.lower()==username.lower()
+                      peer=await user.get_input_entity(ent)
+                      try:
+                          q=(await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+                          h=await user.get_messages(ent,limit=30)
+                          def extract(m,kind):
+                              txt=m.message or ""
+                              if m.id!=fixed_id and heading not in txt and txt!=text:
+                                  return None
+                              ital=[]
+                              for x in m.entities or []:
+                                  if isinstance(x,types.MessageEntityItalic):
+                                      ital.append(txt.encode("utf-16-le")[2*x.offset:2*(x.offset+x.length)].decode("utf-16-le"))
+                              btn=[]
+                              for rr in getattr(m.reply_markup,"rows",[]) or []:
+                                  for b in rr.buttons:
+                                      btn.append((b.text,getattr(b,"url",None)))
+                              return {"source":kind,"id":m.id,"date":m.date.isoformat(),"Berlin":m.date.astimezone(TZ).isoformat(),"exact":txt==text,"heading":heading in txt,"caption_utf16_len":len(txt.encode("utf-16-le"))//2,"photo":bool(m.photo),"photo_id":getattr(m.photo,"id",None),"buttons":btn,"italic_target":"свого" in ital}
+                          print("QUEUE",username,"total",len(q),"matches",json.dumps([x for m in q if (x:=extract(m,"queue"))],ensure_ascii=False),flush=True)
+                          print("PUBLIC",username,"recent",len(h),"latest-id",h[0].id if h else None,"latest-date",h[0].date.astimezone(TZ).isoformat() if h else None,"matches",json.dumps([x for m in h if (x:=extract(m,"public"))],ensure_ascii=False),flush=True)
+                      except Exception as e:
+                          print("CHANNEL_READ_ERROR",username,type(e).__name__,flush=True)
+                          raise
+              finally:
+                  await user.disconnect()
+          asyncio.run(main())
+          PY
