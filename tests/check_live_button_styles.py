@@ -77,13 +77,18 @@ async def main():
         member=bot_call(token,'getChatMember',{'chat_id':str(chat['id']),'user_id':str(me['id'])})
         assert member and member['status']=='administrator' and member['can_post_messages']
         assert not any(v is True for k,v in member.items() if k.startswith('can_') and k not in ('can_post_messages','can_manage_chat')), 'Unexpected bot API rights'
-        import tempfile, subprocess
+        import tempfile, subprocess, shutil
+        ffmpeg=shutil.which('ffmpeg')
+        if not ffmpeg:
+            subprocess.run([sys.executable,'-m','pip','install','imageio-ffmpeg==0.6.0'],check=True)
+            import imageio_ffmpeg
+            ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             tmp=Path(tmp)
             for i in range(3): (tmp/f'{i}.png').write_bytes(picture(i).getvalue())
-            subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','fps=12,format=yuv420p','-an','-c:v','libx264','-movflags','+faststart',str(tmp/'demo.mp4')],check=True)
-            subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','scale=360:240','-loop','0',str(tmp/'demo.gif')],check=True)
+            subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','fps=12,format=yuv420p','-an','-c:v','libx264','-movflags','+faststart',str(tmp/'demo.mp4')],check=True)
+            subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','scale=360:240','-loop','0',str(tmp/'demo.gif')],check=True)
             html=('<h1>'+mark+'</h1><h2>Видео внутри текста</h2><p>Короткий ролик без звука.</p>'
                 '<video src="tg://video?id=clip"></video><p>Текст после видео.</p>'
                 '<h2>GIF-анимация</h2><video src="tg://video?id=gif"></video><p>Текст после анимации.</p>'
