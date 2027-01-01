@@ -1,4 +1,5 @@
 """Read-only syntactic validation; full media, formatting and live limits are checked in publisher."""
+from inline_buttons import button_config
 import json
 import os
 import gspread
@@ -30,6 +31,7 @@ for sheet_id, channel in routes:
             continue
         checked += 1
         try:
+            button_config(row)
             if str(row.get('Канал', '') or '').strip().lstrip('@').lower() != channel.lower():
                 raise ValueError('Channel mismatch')
             link = str(row.get('Ссылка на картинку', '') or '').strip()
