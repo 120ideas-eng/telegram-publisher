@@ -9,6 +9,7 @@ from inline_buttons import bot_settings
 
 CHANNEL='saldo_de'
 OLD=540
+MOVED=datetime(2027,2,2,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
 DATE=datetime(2027,1,2,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
 Q=[
 ("Светлана – индивидуальный предприниматель. На 31 декабря 2026 года на банковском счёте её ИП осталось 2 450 €. Считаются ли эти деньги доходом за январь 2027 года?",["Да, это доход января","Нет, это остаток средств на начало года","Да, но только после первой покупки января"],
@@ -77,13 +78,14 @@ async def main():
         assert old and old.date==DATE and 'Новый год начался' in (old.message or '') and '2 450' in (old.message or ''),'Old scheduled post not exact'
         assert not any(any(item[0] in str(m) for item in Q) for m in before),'Quiz already present'
         assert not any(m.id!=OLD and DATE<=m.date<=DATE.replace(minute=22) for m in before),'Existing time collision'
+        assert not any(m.id!=OLD and m.date==MOVED for m in before),'February date occupied'
         print('ORIGINAL VERIFIED',OLD,old.date.isoformat(),flush=True)
         await bot.start(bot_token=token)
         bot_me=await bot.get_me()
         assert bot_me.bot and bot_me.username.lower()==name
         me=await user.get_me()
         # Upload media only; no message is sent. Telegram allows uploaded media to be used by inline rich result.
-        bot_peer=await bot.get_input_entity(CHANNEL)
+        bot_peer=types.InputPeerEmpty()
         payload={}
         for i,item in enumerate(Q,1):
             upload=await bot.upload_file(cover(i))
@@ -118,9 +120,11 @@ async def main():
         final=await queue(user,peer)
         assert len(new)==3 and all(any(m.id==ident for m in final) for ident in new)
         # Three new posts verified before removing the one expressly replaced.
-        await user(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=[OLD]))
+        await user(functions.messages.EditMessageRequest(peer=peer,id=OLD,schedule_date=MOVED))
         final=await queue(user,peer)
-        assert not any(m.id==OLD for m in final)
+        relocated=next((m for m in final if m.id==OLD),None)
+        assert relocated and relocated.date==MOVED and relocated.message==old.message,'Original move not verified'
+        print('ORIGINAL RESCHEDULED',OLD,relocated.date.isoformat(),flush=True)
         assert all(any(m.id==ident for m in final) for ident in new)
         assert len([m for m in final if DATE<=m.date<=DATE.replace(minute=22)])==3
         print('THREE QUIZZES QUEUE VERIFIED',new,flush=True)
@@ -128,7 +132,7 @@ async def main():
         print('QUIZ QUEUE ERROR',type(exc).__name__,str(exc)[:220],flush=True)
         if new:
             current=await queue(user,peer)
-            if any(m.id==OLD for m in current):
+            if any(m.id==OLD and m.date==DATE for m in current):
                 await user(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=new))
                 print('Roll back new posts; original retained',flush=True)
         raise
