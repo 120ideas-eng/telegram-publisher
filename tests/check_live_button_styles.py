@@ -1,12 +1,12 @@
-"""One explicitly authorized HORIZONT scheduled-message correction. No text or links in logs."""
-import asyncio, os, sys, json, unicodedata, io
+"""Read-only verification of the confirmed scheduled replacement. No publication or deletion."""
+import asyncio, os, sys, json, unicodedata
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from telethon import TelegramClient, types, functions
 from telethon.sessions import StringSession
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from inline_buttons import send_inline_photo, markup_matches, style_name
+from inline_buttons import markup_matches, style_name
 CHANNEL="horizonthilfe"
 OLD_ID=400
 WHEN=datetime(2027,1,26,5,30,tzinfo=ZoneInfo("Europe/Berlin"))
@@ -44,50 +44,12 @@ async def main():
         peer=await user.get_input_entity(channel)
         initial=await queue(user,peer)
         matches=[m for m in initial if match(m)]
-        old_list=[m for m in matches if m.id==OLD_ID]
-        if len(old_list)!=1 or len(matches)!=1:
-            print("STOP pre-existing state; old count",len(old_list),"matches",len(matches),flush=True)
-            return
-        old=old_list[0]
-        assert old.date==WHEN and old.photo and old.via_bot_id
-        orig=signature(old)
-        btns=buttons(old)
-        assert [(digest(b.text),digest(url(b))) for b in btns]==BUTTONS and [style_name(b) for b in btns]==[None,None]
-        pairs=tuple((b.text,url(b)) for b in btns)
-        assert markup_matches(old,pairs)
-        data=await user.download_media(old.photo,file=bytes)
-        assert data and len(data)>1000
-        photo=io.BytesIO(data);photo.name="original-cover.jpg"
-        latest=await queue(user,peer)
-        guard=[m for m in latest if m.id==OLD_ID]
-        assert len(guard)==1 and signature(guard[0])==orig and len([m for m in latest if match(m)])==1
-        assert (WHEN-datetime.now(WHEN.tzinfo)).total_seconds()>3600
-        print("ORIGINAL VERIFIED id",OLD_ID,flush=True)
-        try:
-            result=await send_inline_photo(user,peer,old.message,photo,WHEN,list(old.entities or []),pairs,
-                lambda:(WHEN-datetime.now(WHEN.tzinfo)).total_seconds()>3600,esig)
-        except Exception as exc:
-            print("SEND STOP",type(exc).__name__,"original retained; no retry",flush=True)
-            return
-        new_id=result.id
-        assert new_id!=OLD_ID
-        latest=await queue(user,peer)
-        new=[m for m in latest if m.id==new_id]
-        old_now=[m for m in latest if m.id==OLD_ID]
-        assert len(new)==1 and len(old_now)==1
-        n=new[0]
-        assert signature(old_now[0])==orig
-        assert n.date==WHEN and n.message==old.message and esig(n.entities)==esig(old.entities)
-        assert n.photo and n.via_bot_id==old.via_bot_id and markup_matches(n,pairs,check_style=True)
-        assert [style_name(b) for b in buttons(n)]==["success",None]
-        assert len([m for m in latest if match(m)])==2
-        print("NEW VERIFIED id",new_id,"exact text entities time bot photo green calendar neutral channel",flush=True)
-        await user(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=[OLD_ID]))
-        final=await queue(user,peer)
-        remaining=[m for m in final if match(m)]
-        assert len(remaining)==1 and remaining[0].id==new_id and not any(m.id==OLD_ID for m in final)
-        assert remaining[0].date==WHEN and markup_matches(remaining[0],pairs,check_style=True)
-        print("REPLACEMENT CONFIRMED old",OLD_ID,"new",new_id,"one scheduled no duplicate",flush=True)
+        assert len(matches)==1 and matches[0].id==431 and not any(m.id==OLD_ID for m in initial)
+        m=matches[0]
+        assert m.date==WHEN and m.photo and m.via_bot_id
+        btns=buttons(m)
+        assert [(digest(b.text),digest(url(b))) for b in btns]==BUTTONS and [style_name(b) for b in btns]==["success",None]
+        print("READ-ONLY VERIFIED id 431; no duplicate",flush=True)
     finally:
         await user.disconnect()
 asyncio.run(main())
