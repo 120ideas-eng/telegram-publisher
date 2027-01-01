@@ -1,6 +1,8 @@
 name: Telegram Publisher
 
 on:
+  push:
+    branches: [review/inline-buttons-20270101]
   workflow_dispatch:
     inputs:
       mode:
@@ -20,7 +22,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.event_name == 'schedule' || inputs.mode == 'publish'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,6 +37,7 @@ jobs:
           python3 tests/test_explicit_actions.py
           python3 tests/test_recovery.py
           python3 tests/test_rate_limit.py
+          python3 tests/test_inline_buttons.py
       - name: Check real posts without changing data
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -47,6 +50,8 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
           PYTHONUNBUFFERED: "1"
         run: |
           failed=0
@@ -68,156 +73,20 @@ jobs:
           fi
 
   button_test:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'button_test'
+    if: github.ref == 'refs/heads/review/inline-buttons-20270101' && (github.event_name == 'push' || inputs.mode == 'button_test')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -r requirements.txt
-      - name: Test buttons only in test channel
+      - name: Run isolated regressions
+        run: |
+          for test in tests/test_*.py; do python3 "$test" || exit; done
+      - name: Verify native color buttons with one synthetic scheduled test
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
-          BUTTON_TEST_BOT_TOKEN: ${{ secrets.BUTTON_TEST_BOT_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import asyncio
-          import os
-          import uuid
-          from datetime import datetime, timedelta, timezone
-          from telethon import TelegramClient, Button, events, functions, types
-          from telethon.errors import RPCError
-          from telethon.sessions import StringSession
-
-          def check_markup(reply_markup, label, url, phase):
-              rows = getattr(reply_markup, "rows", None) or []
-              print(phase, "markup:", type(reply_markup).__name__, "rows:", len(rows))
-              found = False
-              for row in rows:
-                  for button in getattr(row, "buttons", None) or []:
-                      payload = getattr(button, "type", None)
-                      actual_text = getattr(button, "text", None)
-                      # Older layers: KeyboardButtonUrl.url. Newer layers:
-                      # KeyboardInlineButton.type = InlineButtonTypeUrl(url=...).
-                      urls = (getattr(button, "url", None), getattr(payload, "url", None))
-                      text_ok = actual_text == label
-                      url_ok = url in urls
-                      print(phase, "button:", type(button).__name__,
-                            "payload:", type(payload).__name__,
-                            "label matches:", text_ok, "URL matches:", url_ok)
-                      found = found or (text_ok and url_ok)
-              return found
-
-          async def main():
-              api_id = int(os.environ["TELEGRAM_API_ID"])
-              api_hash = os.environ["TELEGRAM_API_HASH"]
-              user = TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]), api_id, api_hash)
-              bot = None
-              channel = None
-              marker = "HORIZONT BUTTON TEST " + uuid.uuid4().hex
-              when = (datetime.now(timezone.utc) + timedelta(days=2)).replace(microsecond=0)
-              label = "Подробнее"
-              url = "https://myberlin.online"
-              markup = user.build_reply_markup([Button.url(label, url)])
-              if not check_markup(markup, label, url, "LOCAL"):
-                  raise RuntimeError("Local button representation not recognized; no Telegram writes attempted")
-
-              async def queue():
-                  return (await user(functions.messages.GetScheduledHistoryRequest(
-                      peer=channel, hash=0
-                  ))).messages
-
-              async def verify(text, phase):
-                  matches = [m for m in await queue()
-                             if m.message == text and m.date == when]
-                  if len(matches) != 1:
-                      print(phase, "scheduled message not uniquely confirmed")
-                      return None, False
-                  msg = matches[0]
-                  ok = check_markup(getattr(msg, "reply_markup", None), label, url, phase)
-                  return msg, ok
-
-              direct_ok = False
-              inline_ok = False
-              try:
-                  await user.connect()
-                  if not await user.is_user_authorized():
-                      raise RuntimeError("Telegram session not authorized")
-                  target = await user.get_entity("germany_ukraina")
-                  if not isinstance(target, types.Channel) or (target.username or "").lower() != "germany_ukraina":
-                      raise RuntimeError("Test channel mismatch")
-                  channel = await user.get_input_entity(target)
-                  me = await user.get_me()
-                  original = await user.send_message(channel, marker, schedule=when)
-                  msg, _ = await verify(marker, "BEFORE EDIT")
-                  if not msg or msg.id != original.id:
-                      raise RuntimeError("Test scheduled message not confirmed")
-                  try:
-                      await user(functions.messages.EditMessageRequest(
-                          peer=channel, id=original.id, message=marker,
-                          schedule_date=when, reply_markup=markup
-                      ))
-                  except RPCError as exc:
-                      print("Direct edit rejected:", type(exc).__name__)
-                  msg, direct_ok = await verify(marker, "AFTER EDIT")
-                  direct_ok = bool(direct_ok and msg and msg.id == original.id)
-                  print("DIRECT EDIT:", "PASS" if direct_ok else "NOT SUPPORTED")
-
-                  token = os.environ.get("BUTTON_TEST_BOT_TOKEN", "").strip()
-                  if not direct_ok and token:
-                      bot = TelegramClient(StringSession(), api_id, api_hash)
-                      await bot.start(bot_token=token)
-                      bot_name = (await bot.get_me()).username
-
-                      @bot.on(events.InlineQuery)
-                      async def answer(event):
-                          if event.sender_id != me.id or event.text != marker:
-                              return
-                          result = await event.builder.article(
-                              "HORIZONT test", text=marker + " INLINE",
-                              buttons=[Button.url(label, url)]
-                          )
-                          await event.answer([result], cache_time=0, private=True)
-
-                      results = await user(functions.messages.GetInlineBotResultsRequest(
-                          bot=await user.get_input_entity(bot_name), peer=channel,
-                          query=marker, offset=""
-                      ))
-                      if not results.results:
-                          raise RuntimeError("No inline result; check BotFather /setinline")
-                      selected_result = results.results[0]
-                      inline_message = getattr(selected_result, "send_message", None)
-                      print("INLINE RESULT message:", type(inline_message).__name__)
-                      if not check_markup(getattr(inline_message, "reply_markup", None),
-                                          label, url, "INLINE RESULT"):
-                          raise RuntimeError("Inline result lacks expected markup before scheduling")
-                      await user(functions.messages.SendInlineBotResultRequest(
-                          peer=channel, query_id=results.query_id,
-                          id=selected_result.id,
-                          random_id=int.from_bytes(os.urandom(8), "little", signed=True),
-                          schedule_date=when
-                      ))
-                      msg, inline_ok = await verify(marker + " INLINE", "SCHEDULED INLINE")
-                      print("INLINE SCHEDULE:", "PASS" if inline_ok else "FAIL")
-                  if not direct_ok and not inline_ok:
-                      if not token:
-                          print("Inline fallback requires BUTTON_TEST_BOT_TOKEN and /setinline")
-                      raise RuntimeError("Buttons not confirmed")
-              finally:
-                  if channel is not None and user.is_connected():
-                      ids = [m.id for m in await queue()
-                             if m.date == when and m.message in (marker, marker + " INLINE")]
-                      if ids:
-                          await user(functions.messages.DeleteScheduledMessagesRequest(
-                              peer=channel, id=ids
-                          ))
-                          if any(m.id in ids for m in await queue()):
-                              raise RuntimeError("Test cleanup not confirmed")
-                          print("Cleaned only own test messages:", len(ids))
-                  if bot is not None:
-                      await bot.disconnect()
-                  await user.disconnect()
-
-          asyncio.run(main())
-          PY
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+        run: python3 tests/check_live_button_styles.py
