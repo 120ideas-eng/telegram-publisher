@@ -1,55 +1,50 @@
-"""Read-only verification of the confirmed scheduled replacement. No publication or deletion."""
-import asyncio, os, sys, json, unicodedata
-from datetime import datetime
-from pathlib import Path
-from zoneinfo import ZoneInfo
-from telethon import TelegramClient, types, functions
+"""One explicitly requested live quiz demonstration. Only the test channel; no deletion."""
+import asyncio, json, os, sys
+sys.path.insert(0,'.')
+from telethon import TelegramClient, types
 from telethon.sessions import StringSession
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from inline_buttons import markup_matches, style_name
-CHANNEL="horizonthilfe"
-OLD_ID=400
-WHEN=datetime(2027,1,26,5,30,tzinfo=ZoneInfo("Europe/Berlin"))
-BODY="96d269847a1e725f"
-BUTTONS=[("2f5f685370027f57","da76ba81c39629a8"),("c5ac176fd4b095e4","f7487b86ec6c3fc9")]
-def digest(s):
-    h=14695981039346656037
-    for ch in unicodedata.normalize("NFC",s):
-        h=((h^ord(ch))*1099511628211)&((1<<64)-1)
-    return f"{h:016x}"
-def match(m): return digest(" ".join((m.message or "").split()))==BODY
-def esig(entities):
-    return tuple(sorted(json.dumps(e.to_dict(),sort_keys=True,default=str) for e in entities or []))
-def buttons(m):
-    rows=getattr(getattr(m,"reply_markup",None),"rows",[]) or []
-    assert len(rows)==2 and all(len(r.buttons)==1 for r in rows),"Unexpected buttons"
-    return [r.buttons[0] for r in rows]
-def url(b):
-    value=getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)
-    assert isinstance(value,str) and value,'URL button required'
-    return value
-def signature(m):
-    return (m.message,esig(m.entities),m.date,getattr(m.photo,"id",None),m.via_bot_id,
-            [(b.text,url(b),style_name(b)) for b in buttons(m)])
-async def queue(user,peer):
-    return (await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+from inline_buttons import bot_settings
+CHANNEL='germany_ukraina'
+QUESTION="Светлана – индивидуальный предприниматель. Она перечислила 500 € со своего предпринимательского банковского счёта на счёт PayPal Business. Как классифицировать эту операцию?"
+OPTIONS=['Betriebsausgabe','Betriebseinnahme','Geldtransit']
+EXPLANATION="Перевод между счетами одного предприятия не влияет на прибыль.\nBetriebsausgabe – расход; Betriebseinnahme – доход.\nGeldtransit – перемещение средств между собственными счетами."
+EXPLANATION_HTML=EXPLANATION.replace('Betriebsausgabe','<i>Betriebsausgabe</i>').replace('Betriebseinnahme','<i>Betriebseinnahme</i>').replace('Geldtransit','<i>Geldtransit</i>')
+def bot_call(token):
+    import requests
+    try:
+        res=requests.post('https://api.telegram.org/bot'+token+'/sendPoll',
+            data={'chat_id':'@'+CHANNEL,'question':QUESTION,'options':json.dumps([{'text':v} for v in OPTIONS]),'type':'quiz','is_anonymous':'true','correct_option_ids':json.dumps([2]),'explanation':EXPLANATION_HTML,'explanation_parse_mode':'HTML','disable_notification':'true','allows_multiple_answers':'false','shuffle_options':'true'},timeout=25)
+        body=res.json()
+        if body.get('ok'): return body['result']
+        print('POLL REJECTED code',body.get('error_code'),flush=True)
+    except Exception as exc:
+        print('POLL TRANSPORT STOP',type(exc).__name__,'no retry',flush=True)
+    return None
 async def main():
-    user=TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]),int(os.environ["TELEGRAM_API_ID"]),os.environ["TELEGRAM_API_HASH"])
-    user.flood_sleep_threshold=0
+    assert len(QUESTION)<=300 and len(EXPLANATION)<=200 and EXPLANATION.count('\n')<=2
+    token,name=bot_settings()
+    assert name=='myberlin_media_bot'
+    user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
     try:
         await user.connect()
         assert await user.is_user_authorized()
-        channel=await user.get_entity(CHANNEL)
-        assert isinstance(channel,types.Channel) and channel.broadcast and (channel.username or "").lower()==CHANNEL
-        peer=await user.get_input_entity(channel)
-        initial=await queue(user,peer)
-        matches=[m for m in initial if match(m)]
-        assert len(matches)==1 and matches[0].id==431 and not any(m.id==OLD_ID for m in initial)
-        m=matches[0]
-        assert m.date==WHEN and m.photo and m.via_bot_id
-        btns=buttons(m)
-        assert [(digest(b.text),digest(url(b))) for b in btns]==BUTTONS and [style_name(b) for b in btns]==["success",None]
-        print("READ-ONLY VERIFIED id 431; no duplicate",flush=True)
+        entity=await user.get_entity(CHANNEL)
+        assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
+        peer=await user.get_input_entity(entity)
+        for msg in await user.get_messages(peer,limit=80):
+            if isinstance(msg.media,types.MessageMediaPoll):
+                q=msg.media.poll.question
+                if QUESTION==(q if isinstance(q,str) else q.text):
+                    print('ALREADY EXISTS',msg.id,flush=True)
+                    return
+        result=bot_call(token)
+        assert result and result['poll']['type']=='quiz'
+        assert result['poll'].get('correct_option_ids')==[2]
+        assert result['poll'].get('explanation')==EXPLANATION
+        msg=await user.get_messages(peer,ids=result['message_id'])
+        assert isinstance(msg.media,types.MessageMediaPoll) and msg.media.poll.quiz
+        assert len(msg.media.poll.answers)==3
+        print('TEST QUIZ VERIFIED',msg.id,'explanation chars',len(EXPLANATION),'one correct option; three choices',flush=True)
     finally:
         await user.disconnect()
 asyncio.run(main())
