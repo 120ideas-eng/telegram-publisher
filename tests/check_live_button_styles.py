@@ -58,7 +58,7 @@ async def main():
         me=bot_call(token,'getMe')
         assert me and me['is_bot'] and me['username'].lower()==name and me['id']==bot.user_id
         history=await user.get_messages(peer,limit=60)
-        mark=MARKER+' | 4'
+        mark=MARKER+' | 5'
         for m in history:
             if mark in (m.message or '') or mark in str(getattr(m,'rich_message',None)):
                 print('DEMO RICH EXISTING',m.id,flush=True)
@@ -80,15 +80,14 @@ async def main():
         member=bot_call(token,'getChatMember',{'chat_id':str(chat['id']),'user_id':str(me['id'])})
         assert member and member['status']=='administrator' and member['can_post_messages']
         assert not any(v is True for k,v in member.items() if k.startswith('can_') and k not in ('can_post_messages','can_manage_chat')), 'Unexpected bot API rights'
-        html=('<h1>'+mark+'</h1><p>Фото между абзацами:</p>'
-            '<img src="tg://photo?id=blue"/><p>Текст продолжается после изображения.</p>'
-            '<h2>Карусель</h2><tg-slideshow><img src="tg://photo?id=blue"/><img src="tg://photo?id=green"/><img src="tg://photo?id=orange"/></tg-slideshow>'
-            '<h2>Коллаж</h2><tg-collage><img src="tg://photo?id=green"/><img src="tg://photo?id=orange"/></tg-collage>'
-            '<blockquote>Цитата для главной мысли.</blockquote><details><summary>Нажми, чтобы раскрыть</summary><p>Подробности видны после нажатия.</p></details>')
-        keys=['blue','green','orange']
-        rich={'html':html,'media':[{'id':k,'media':{'type':'photo','media':'attach://'+k}} for k in keys]}
-        files={k:(k+'.png',picture(i).getvalue(),'image/png') for i,k in enumerate(keys)}
-        msg=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'},files)
+        html=('<h1>'+mark+'</h1><p>Пример таблицы в публикации (условные данные):</p>'
+            '<table bordered striped><tr><th>Тема</th><th>Формат</th></tr><tr><td>Экскурсия</td><td>Офлайн</td></tr><tr><td>Лекция</td><td>Онлайн</td></tr><tr><td>Встреча</td><td>Офлайн</td></tr></table>'
+            '<h2>Карта Берлина</h2><figure><tg-map lat="52.52" long="13.405" zoom="13"/><figcaption>Пример карты в тексте</figcaption></figure>'
+            '<h2>Кнопки внутри поста</h2><p>Подробнее: <tg-button type="url" style="primary" url="https://myberlin.online">Наш сайт</tg-button></p>'
+            '<tg-button-row><tg-button type="url" style="primary" url="https://myberlin.online">myBERLIN.online</tg-button><tg-button type="url" url="https://t.me/myBerlin_online">Наш канал</tg-button></tg-button-row>'
+            '<hr/><p>Текст после кнопок и разделительной линии.</p>')
+        rich={'html':html}
+        msg=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'})
         if not msg: raise RuntimeError('Rich message not confirmed')
         assert msg['chat']['id']==chat['id'] and msg['message_id']
         blocks=msg.get('rich_message',{}).get('blocks',[])
