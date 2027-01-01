@@ -1,4 +1,4 @@
-"""One-time owner-approved native queue replacement: saldo_de, 2 January, 05:20–05:22 Berlin."""
+"""One-time owner-approved native queue replacement: nalogi_de, 3 January, 05:20–05:22 Berlin."""
 import asyncio, io, os, sys, json, uuid, subprocess, html
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -7,17 +7,97 @@ from telethon import TelegramClient, types, functions, utils, events
 from telethon.sessions import StringSession
 from inline_buttons import bot_settings
 
-CHANNEL='saldo_de'
-OLD=540
-MOVED=datetime(2027,2,2,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
-DATE=datetime(2027,1,2,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
+CHANNEL='nalogi_de'
+OLD=517
+MOVED=datetime(2027,2,1,5,10,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
+DATE=datetime(2027,1,3,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
 Q=[
-("Светлана – индивидуальный предприниматель. На 31 декабря 2026 года на банковском счёте её ИП осталось 2 450 €. Считаются ли эти деньги доходом за январь 2027 года?",["Да, это доход января","Нет, это остаток средств на начало года","Да, но только после первой покупки января"],
-"✅ Нет, это остаток средств на начало года.","2 450 € – это остаток денежных средств на начало нового года, а не новый доход. Если записать эту сумму как доход января, она будет учтена повторно. В начале года её нужно отразить как начальный остаток на счёте.",[("Anfangsbestand","начальный остаток"),("Schlussbestand","конечный остаток")],[("§ 11 EStG","https://www.gesetze-im-internet.de/estg/__11.html")]),
-("Светлана – индивидуальный предприниматель. Она оплатила банковской картой своего ИП покупки на 72 €: канцтовары для работы на 48 € и продукты домой на 24 €. Какую сумму нужно учесть в качестве предпринимательских расходов?",["72 €","48 €","24 €"],
-"✅ 48 €.","Один платёж в учёте разделяется на две операции:<br>48 € – Betriebsausgaben.<br>24 € – Privatentnahme.",[("Betriebsausgaben","предпринимательские расходы"),("Privatentnahme","личное изъятие средств")],[("§ 4 EStG","https://www.gesetze-im-internet.de/estg/__4.html"),("§ 12 EStG","https://www.gesetze-im-internet.de/estg/__12.html")]),
-("Светлана – индивидуальный предприниматель. Она перечислила 500 € со своего предпринимательского банковского счёта на счёт PayPal Business. Как классифицировать эту операцию?",["Betriebsausgabe","Betriebseinnahme","Geldtransit"],
-"✅ Geldtransit.","Перевод между двумя счетами одного предприятия не увеличивает и не уменьшает прибыль.",[("Betriebsausgabe","предпринимательский расход"),("Betriebseinnahme","предпринимательский доход"),("Geldtransit","перемещение средств между собственными счетами")],[("Lexware – Geldtransit","https://help.lexware.de/de-form/articles/548145-geldtransit-umbuchungen-zwischen-bankkonto-kreditkarte-paypal-und-kasse-buchen")])
+  [
+    "В 2026 году Марина работала по трудовому договору и получала зарплату. Во время болезни она также получила 900 € Krankengeld от медицинской страховой кассы. Обязана ли она подавать налоговую декларацию за 2026 год?",
+    [
+      "Нет, Krankengeld не облагается налогом.",
+      "Да, поскольку Krankengeld превышает 410 €.",
+      "Нет, если работодателем уже удержан налог."
+    ],
+    "✅ Да, поскольку Krankengeld превышает 410 €.",
+    "Krankengeld не облагается налогом, но учитывается при определении налоговой ставки. При получении таких выплат свыше 410 € за год возникает обязанность подать декларацию.",
+    [
+      [
+        "Krankengeld",
+        "пособие по болезни"
+      ],
+      [
+        "Progressionsvorbehalt",
+        "учёт необлагаемых доходов при расчёте налоговой ставки"
+      ]
+    ],
+    [
+      [
+        "§ 32b EStG",
+        "https://www.gesetze-im-internet.de/estg/__32b.html"
+      ],
+      [
+        "§ 46 EStG",
+        "https://www.gesetze-im-internet.de/estg/__46.html"
+      ]
+    ]
+  ],
+  [
+    "В 2026 году Марина работала по трудовому договору и получала зарплату. Во время болезни она получила ещё 900 € Krankengeld. Как эта выплата повлияет на её подоходный налог?",
+    [
+      "900 € облагаются налогом как зарплата.",
+      "900 € не облагаются налогом, но могут повысить налоговую ставку на зарплату.",
+      "900 € никак не влияют на расчёт налога."
+    ],
+    "✅ 900 € не облагаются налогом, но могут повысить налоговую ставку на зарплату.",
+    "Krankengeld не входит в облагаемый доход. Однако Finanzamt учитывает его при определении налоговой ставки для остального облагаемого дохода.",
+    [
+      [
+        "Steuersatz",
+        "налоговая ставка"
+      ],
+      [
+        "Progressionsvorbehalt",
+        "учёт необлагаемых доходов при расчёте налоговой ставки"
+      ]
+    ],
+    [
+      [
+        "§ 32b EStG",
+        "https://www.gesetze-im-internet.de/estg/__32b.html"
+      ]
+    ]
+  ],
+  [
+    "В 2026 году Марина работала по трудовому договору, получала зарплату, а во время болезни – 900 € Krankengeld. Она подаёт налоговую декларацию самостоятельно, без Steuerberater. До какого числа ей необходимо подать декларацию за 2026 год?",
+    [
+      "30 июня 2027 г.",
+      "31 июля 2027 г.",
+      "2 августа 2027 г."
+    ],
+    "✅ 2 августа 2027 г.",
+    "31 июля 2027 года приходится на субботу, поэтому срок переносится на понедельник, 2 августа.",
+    [
+      [
+        "Steuererklärung",
+        "налоговая декларация"
+      ],
+      [
+        "Abgabefrist",
+        "срок подачи"
+      ]
+    ],
+    [
+      [
+        "§ 149 AO",
+        "https://www.gesetze-im-internet.de/ao_1977/__149.html"
+      ],
+      [
+        "§ 108 AO",
+        "https://www.gesetze-im-internet.de/ao_1977/__108.html"
+      ]
+    ]
+  ]
 ]
 def cover(n):
     try:
@@ -25,14 +105,16 @@ def cover(n):
     except ImportError:
         subprocess.run([sys.executable,'-m','pip','install','Pillow','--quiet'],check=True)
         from PIL import Image,ImageDraw,ImageFont
-    im=Image.new('RGB',(1500,1500),'#000000'); draw=ImageDraw.Draw(im)
-    gold='#e6c068'
+    im=Image.new('RGB',(1500,1500),'#fffaf0'); draw=ImageDraw.Draw(im)
+    gold='#29251d'
+    draw.text((120,100),'?',font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',300),fill='#f7c137')
+    draw.text((1120,920),'?',font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',300),fill='#f7c137')
     regular='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
     bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
     def center(text,y,font): draw.text((750,y),text,font=font,fill=gold,anchor='mm')
     center('ВИКТОРИНА',420,ImageFont.truetype(regular,104))
     center(f'Вопрос № {n}',595,ImageFont.truetype(bold,132))
-    center('https://t.me/saldo_de',1300,ImageFont.truetype(regular,62))
+    center('https://t.me/nalogi_de',1300,ImageFont.truetype(regular,62))
     center('www.myBERLIN.online',1390,ImageFont.truetype(regular,62))
     f=io.BytesIO(); im.save(f,'PNG'); f.seek(0); f.name=f'quiz-{n}.png'; return f
 def richness(item, fid):
@@ -76,7 +158,7 @@ async def main():
         assert datetime.now(timezone.utc)<DATE
         before=await queue(user,peer)
         old=next((m for m in before if m.id==OLD),None)
-        assert old and old.date==DATE and 'Новый год начался' in (old.message or '') and '2 450' in (old.message or ''),'Old scheduled post not exact'
+        assert old and old.date==DATE and 'Воскресный кейс' in (old.message or '') and '900 €' in (old.message or ''),'Old scheduled post not exact'
         assert not any(any(item[0] in str(m) for item in Q) for m in before),'Quiz already present'
         assert not any(m.id!=OLD and DATE<=m.date<=DATE.replace(minute=22) for m in before),'Existing time collision'
         assert not any(m.id!=OLD and m.date==MOVED for m in before),'February date occupied'
