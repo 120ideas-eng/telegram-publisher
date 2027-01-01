@@ -85,7 +85,7 @@ async def main():
         assert bot_me.bot and bot_me.username.lower()==name
         me=await user.get_me()
         # Upload media only; no message is sent. Telegram allows uploaded media to be used by inline rich result.
-        bot_peer=await bot.get_input_entity(CHANNEL)
+        bot_peer=await bot.get_input_entity('germany_ukraina')
         assert isinstance(bot_peer,types.InputPeerChannel),'Bot could not resolve target channel'
         payload={}
         for i,item in enumerate(Q,1):
