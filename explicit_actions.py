@@ -1,9 +1,10 @@
 """Explicit, ID-based scheduled-message mutations. Never sends a new message."""
 from datetime import datetime
+from inline_buttons import BUTTON_KEYS, has_config, has_markup
 from publisher_safety import caption_length, flood_seconds, diagnostic, parse_schedule
 
 KEYS = ("ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID",
-        "Служебное", "Ссылка на картинку", "Действие")
+        "Служебное", "Ссылка на картинку", "Действие") + BUTTON_KEYS
 
 
 def action_value(row):
@@ -11,11 +12,11 @@ def action_value(row):
 
 
 def row_matches(sheet, number, row):
-    current = list(sheet.row_values(number))[:10]
-    current += [""] * (10 - len(current))
+    current = list(sheet.row_values(number))[:14]
+    current += [""] * (14 - len(current))
     expected = [str(row.get(key, "") or "") for key in KEYS]
     # H is reserved for sorting, but all business data (including J) must match.
-    return current[:7] == expected[:7] and current[8:10] == expected[8:10]
+    return current[:7] == expected[:7] and current[8:14] == expected[8:14]
 
 
 def process_action(telegram, sheet, number, row, route, tz, entities_for,
@@ -86,6 +87,8 @@ def process_action(telegram, sheet, number, row, route, tz, entities_for,
             # a cancelled item. Fail closed, never create a replacement.
             return review("scheduled ID absent or ambiguous; manual queue/channel review required")
         message = existing[0]
+        if has_config(row) or has_markup(message):
+            return review("button post: replacement/removal requires separate confirmation")
         if (message.date - datetime.now(tz)).total_seconds() <= 120:
             return review("existing scheduled time too close or passed")
         if action == "Снять":
