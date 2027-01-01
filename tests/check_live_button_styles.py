@@ -99,7 +99,8 @@ async def main():
             assert (await user.get_messages(peer,ids=pp.id)).media.poll
             print('DEMO POLL',pp.id,flush=True)
         except Exception as exc:
-            print('POLL NOT CONFIRMED:',type(exc).__name__,flush=True)
+            print('POLL NOT CONFIRMED:',type(exc).__name__,str(exc)[:160],flush=True)
+            print('POLL SIGNATURES',inspect.signature(types.Poll),inspect.signature(types.PollAnswer),inspect.signature(types.InputMediaPoll),flush=True)
         # Attempt a true Rich Message by inline answer, no admin permission change.
         bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
         await bot.start(bot_token=token)
@@ -122,7 +123,7 @@ async def main():
                     '<h2>Карусель</h2><tg-slideshow><img src="tg://photo?id=blue"><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-slideshow>'
                     '<h2>Коллаж</h2><tg-collage><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-collage>'
                     '<blockquote>Цитата для главной мысли.</blockquote><details><summary>Нажми, чтобы раскрыть</summary><p>Подробности видны после нажатия.</p></details>')
-                rich_data={'html':rich_html,'media':[{'id':k,'media':{'type':'photo','media':v}} for k,v in zip(['blue','green','orange'],fids)]}
+                rich_data={'html':rich_html,'media':[{'id':k,'media':v,'type':'photo'} for k,v in zip(['blue','green','orange'],fids)]}
                 result={'type':'article','id':nonce,'title':'Rich Message: демонстрация','input_message_content':{'rich_message':rich_data}}
                 qid=getattr(event.query,'query_id',None)
                 if qid is None: raise RuntimeError('No inline query ID')
