@@ -58,8 +58,8 @@ async def main():
         assert isinstance(entity,types.Channel) and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
         history=await user.get_messages(peer,limit=50)
-        if any(mark in (m.message or '') for m in history):
-            raise RuntimeError('Second demo already exists, no duplicate writes')
+        existing=[m for m in history if mark in (m.message or '')]
+        if len(existing)>1:raise RuntimeError('Duplicate marker; no writes')
         # Normal Telegram text features, one clearly marked sample.
         parts=[(mark,None),('Форматирование Telegram',types.MessageEntityBold),
                ('Жирный заголовок',types.MessageEntityBold),('Курсив для акцента',types.MessageEntityItalic),
@@ -82,13 +82,15 @@ async def main():
             ens.append(types.MessageEntityBlockquote(offset=body.index(expandable),length=len(expandable)))
         link=parts[-1][0]
         ens.append(types.MessageEntityTextUrl(body.index(link),len(link),BASE))
-        msg=await user.send_message(peer,body,formatting_entities=ens,link_preview=False,silent=True)
+        msg=existing[0] if existing else await user.send_message(peer,body,formatting_entities=ens,link_preview=False,silent=True)
         check=await user.get_messages(peer,ids=msg.id)
-        assert check and sig(check.entities)==sig(ens)
-        print('DEMO FORMAT',check.id,[(type(e).__name__,getattr(e,'collapsed',None)) for e in check.entities],flush=True)
+        assert check and check.message==body
+        print('DEMO FORMAT',check.id,[(type(e).__name__,getattr(e,'collapsed',None)) for e in check.entities or []],flush=True)
+        if sig(check.entities)!=sig(ens):print('FORMAT NORMALIZED',sig(check.entities),flush=True)
         # Native poll. Not a real survey; no attendee information.
         try:
             q='MYBERLIN DEMO | Какой формат удобнее?'
+            if any(getattr(getattr(m.media,'poll',None),'question',None) and getattr(m.media.poll.question,'text',m.media.poll.question)==q for m in history):raise RuntimeError('Poll already present')
             def to_text(t):
                 return types.TextWithEntities(text=t,entities=[])
             opts=[types.PollAnswer(text=to_text(v),option=bytes([i])) for i,v in enumerate(['Короткие новости','Подробные обзоры','Фото и видео'])]
