@@ -5,8 +5,16 @@ from telethon.sessions import StringSession
 async def main():
     async with TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH']) as user:
         peer=await user.get_input_entity('saldo_de')
-        m=await user.get_messages(peer,ids=539)
-        assert m and 'остались деньги гранта' in m.message and '1 000' in m.message, 'Wrong post; no edit'
+        candidates=[]
+        async for msg in user.iter_messages(peer,limit=15):
+            body=(msg.message or '').lower()
+            labels=[b.text for row in getattr(msg.reply_markup,'rows',[]) for b in row.buttons]
+            if 'деньги гранта' in body and ('анbest-p'.lower() in body or 'anbest-p' in body or 'zuwendungsbescheid' in body) and 'Полистать канал о налогах' in labels:
+                candidates.append(msg)
+        print('MATCH COUNT',len(candidates),flush=True)
+        assert len(candidates)==1,'Expected one matching published post; no edit'
+        m=candidates[0]
+        print('MATCHED PUBLISHED ID',m.id,flush=True)
         assert isinstance(m.reply_markup,types.ReplyInlineMarkup)
         before=m.message
         photo=getattr(m.photo,'id',None)
@@ -19,8 +27,8 @@ async def main():
         rows=[r for r in rows if r.buttons]
         expected=str(types.ReplyInlineMarkup(rows=rows))
         if any(b.text==bad for b in flat):
-            await user(functions.messages.EditMessageRequest(peer=peer,id=539,reply_markup=types.ReplyInlineMarkup(rows=rows)))
-        n=await user.get_messages(peer,ids=539)
+            await user(functions.messages.EditMessageRequest(peer=peer,id=m.id,reply_markup=types.ReplyInlineMarkup(rows=rows)))
+        n=await user.get_messages(peer,ids=m.id)
         assert n.message==before and getattr(n.photo,'id',None)==photo and str(n.entities)==entities and str(n.reply_markup)==expected
-        print('PUBLISHED BUTTON REMOVED VERIFIED 539; TEXT PHOTO ENTITIES SECOND BUTTON UNCHANGED',flush=True)
+        print('PUBLISHED BUTTON REMOVED VERIFIED',m.id,'; TEXT PHOTO ENTITIES SECOND BUTTON UNCHANGED',flush=True)
 asyncio.run(main())
