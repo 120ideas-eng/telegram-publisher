@@ -52,10 +52,19 @@ def pdf_file():
     pos=len(out);out+=b"xref\n0 6\n0000000000 65535 f \n"+b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets[1:])+b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+str(pos).encode()+b"\n%%EOF\n"
     return out
 
+
+# Verify a Rich Message can be placed in the native user queue using the existing inline bot.
+# Scope: exact test channel; no edits/deletions or production queue access.
 async def main():
+    import uuid, inspect
     token,name=bot_settings()
     assert name=='myberlin_media_bot'
-    user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+    api_id=int(os.environ['TELEGRAM_API_ID'])
+    api_hash=os.environ['TELEGRAM_API_HASH']
+    user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
+    bot=TelegramClient(StringSession(),api_id,api_hash)
+    mark='MYBERLIN NATIVE QUEUE TEST 01.01.2027'
+    nonce='rich-queue-'+uuid.uuid4().hex
     try:
         await user.connect()
         assert await user.is_user_authorized()
@@ -63,30 +72,46 @@ async def main():
         assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
         history=await user.get_messages(peer,limit=60)
-        for msg in history:
-            if MARKER+' | 11' in (msg.message or ''):
-                print('DEMO DATETIME EXISTING',msg.id,[(type(e).__name__,getattr(e,'date',None),getattr(e,'offset',None)) for e in msg.entities or []],flush=True)
-        mark=MARKER+' | 12'
-        opts=[{'text':'Вариант '+str(i+1),'media':{'type':'photo','media':'attach://opt'+str(i)}} for i in range(3)]
-        assert not any(isinstance(m.media,types.MessageMediaPoll) and mark in str(m.media.poll.question) for m in history)
-        result=bot_call(token,'sendPoll',{'chat_id':'@'+CHANNEL,'question':mark+'\nКакой вариант оформления нравится больше?','description':'Тест: картинки в ответах, несколько вариантов, случайный порядок и ограничение срока.','options':json.dumps(opts),'type':'regular','allows_multiple_answers':'true','allows_revoting':'true','shuffle_options':'true','open_period':3600,'disable_notification':'true'},files={f'opt{i}':(f'opt{i}.png',picture(i),'image/png') for i in range(3)})
-        if result:
-            poll=result.get('poll',{})
-            print('DEMO PHOTO POLL',result['message_id'],'option media',[bool(x.get('media')) for x in poll.get('options',[])],'multiple',poll.get('allows_multiple_answers'),'revote',poll.get('allows_revoting'),'open_period',poll.get('open_period'),flush=True)
-        mark=MARKER+' | 13'
-        assert not any(mark in (m.message or '') or mark in str(getattr(m,'rich_message',None)) for m in history)
-        html=('<h1>'+mark+'</h1><p>Мини-статья: учебный пример, не реальная публикация.</p>'
-          '<p>Содержание: <a href="#calculation">Пример расчёта</a> · <a href="#file">Скачать файл</a></p>'
-          '<h2>Памятка</h2><ol><li>Проверьте исходные данные.</li><li>Определите сумму.</li><li>Сохраните документ.</li></ol>'
-          '<a name="calculation"></a><h2>Пример расчёта</h2><p>Условная ставка <mark>19%</mark>:</p><tg-math-block>100\\times 0.19=19</tg-math-block>'
-          '<p>Пример математической записи: X<sup>2</sup> и X<sub>1</sub>.</p>'
-          '<a name="file"></a><h2>Файл внутри статьи</h2><figure><tg-document src="tg://document?id=sample"/><figcaption>Скачиваемый тестовый PDF</figcaption></figure>'
-          '<footer>Учебная демонстрация возможностей Telegram.</footer>')
-        rich={'html':html,'media':[{'id':'sample','media':{'type':'document','media':'attach://sample'}}]}
-        result=bot_call(token,'sendRichMessage',{'chat_id':'@'+CHANNEL,'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'},files={'sample':('myberlin-test.pdf',pdf_file(),'application/pdf')})
-        if result:
-            blocks=result.get('rich_message',{}).get('blocks',[])
-            print('DEMO INLINE FILE',result['message_id'],'blocks',[b.get('type') for b in blocks],flush=True)
+        queue=(await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+        assert not any(mark in str(m) for m in [*history,*queue]), 'Test already exists'
+        await bot.start(bot_token=token)
+        bot_me=await bot.get_me()
+        assert bot_me.bot and bot_me.username.lower()==name
+        me=await user.get_me()
+        from telethon import events
+        html='<h1>'+mark+'</h1><p>Проверка настоящей отложенной статьи.</p><hr/><details><summary>Пример</summary><p>Раскрывающийся текст.</p></details>'
+        status=[]
+        @bot.on(events.InlineQuery)
+        async def answer(event):
+            if event.sender_id!=me.id or event.text!=nonce:
+                return
+            result={'type':'article','id':nonce,'title':'Rich Message queue test','input_message_content':{'rich_message':{'html':html}}}
+            answer_id=str(event.query.query_id & ((1<<64)-1))
+            try:
+                reply=await asyncio.to_thread(bot_call,token,'answerInlineQuery',{'inline_query_id':answer_id,'results':json.dumps([result],ensure_ascii=False),'cache_time':0,'is_personal':'true'})
+                status.append(reply)
+                print('RICH INLINE ANSWER',reply,flush=True)
+            except Exception as exc:
+                print('Rich answer exception',type(exc).__name__,flush=True)
+        try:
+            results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=65)
+            assert len(results.results)==1 and results.results[0].id==nonce, 'No matching rich inline result'
+            result=results.results[0]
+            print('RICH INLINE TYPE',type(result.send_message).__name__,flush=True)
+            assert 'rich' in type(result.send_message).__name__.lower() or getattr(result.send_message,'rich_message',None) is not None, 'Rich result not returned as native rich content'
+            target=datetime.now(timezone.utc)+timedelta(minutes=4)
+            sent=await user(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=results.query_id,id=nonce,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=target,silent=True))
+            messages=[u.message for u in getattr(sent,'updates',[]) if isinstance(u,types.UpdateNewScheduledMessage)]
+            assert len(messages)==1
+            q=(await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+            stored=next(m for m in q if m.id==messages[0].id)
+            assert stored.via_bot_id==bot_me.id
+            assert mark in str(stored), 'Marker missing in native queue message'
+            print('RICH QUEUE OK',stored.id,'schedule',stored.date.isoformat(),'media',type(stored.media).__name__,'rich',bool(getattr(stored,'rich_message',None)),flush=True)
+        except Exception as exc:
+            print('RICH QUEUE NOT CONFIRMED',type(exc).__name__,str(exc)[:160],flush=True)
+            raise
     finally:
+        await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
