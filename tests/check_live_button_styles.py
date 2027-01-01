@@ -66,6 +66,7 @@ async def main():
     user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
     bot=TelegramClient(StringSession(),api_id,api_hash)
     new=[]
+    staging=[]
     try:
         await user.connect()
         assert await user.is_user_authorized()
@@ -85,14 +86,18 @@ async def main():
         assert bot_me.bot and bot_me.username.lower()==name
         me=await user.get_me()
         # Upload media only; no message is sent. Telegram allows uploaded media to be used by inline rich result.
-        bot_peer=await bot.get_input_entity('germany_ukraina')
-        assert isinstance(bot_peer,types.InputPeerChannel),'Bot could not resolve target channel'
+        test_channel='@germany_ukraina'
+        bot_peer=await bot.get_input_entity(test_channel)
+        assert isinstance(bot_peer,types.InputPeerChannel),'Bot could not resolve test channel'
         payload={}
         for i,item in enumerate(Q,1):
-            upload=await bot.upload_file(cover(i))
-            media=await bot(functions.messages.UploadMediaRequest(peer=bot_peer,media=types.InputMediaUploadedPhoto(file=upload)))
-            assert isinstance(media,types.MessageMediaPhoto) and media.photo
-            fid=utils.pack_bot_file_id(media.photo)
+            import requests
+            image=cover(i)
+            response=await asyncio.to_thread(requests.post,'https://api.telegram.org/bot'+token+'/sendPhoto',data={'chat_id':test_channel,'disable_notification':'true','caption':f'Техническая загрузка обложки викторины {i}'},files={'photo':(image.name,image,'image/png')},timeout=30)
+            body=response.json()
+            if not body.get('ok'):raise RuntimeError('TEST MEDIA upload '+str(body.get('description',''))[:160])
+            staged=body['result']; staging.append(staged['message_id'])
+            fid=staged['photo'][-1]['file_id']
             assert fid,'No bot file ID'
             nonce='rich-quiz-'+uuid.uuid4().hex
             payload[nonce]=(i,richness(item,fid))
@@ -138,6 +143,8 @@ async def main():
                 print('Roll back new posts; original retained',flush=True)
         raise
     finally:
+        for mid in staging:
+            if await asyncio.to_thread(bot_call,token,'deleteMessage',{'chat_id':'@germany_ukraina','message_id':mid}):print('STAGING CLEANED',mid,flush=True)
         await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
