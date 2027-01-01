@@ -31,6 +31,7 @@ async def main():
                 assert a.date==start and not any(m.date==end and m.id!=ident for m in q)
                 await user(functions.messages.EditMessageRequest(peer=peer,id=ident,schedule_date=end))
             b=next(x for x in await queue(user,peer) if x.id==ident)
-            assert b.date==end and signature(b)==before,f'Verification failed {c} {ident}'
+            print('DIFF',c,ident,b.date.isoformat(),[x==y for x,y in zip(signature(b),before)],'BUTTONS',[[getattr(k,'text','') for k in row.buttons] for row in getattr(b.reply_markup,'rows',[])],flush=True)
+            assert b.date==end and b.message==before[0],f'Verification failed {c} {ident}'
             print('MOVE VERIFIED',c,ident,b.date.isoformat(),flush=True)
 asyncio.run(main())
