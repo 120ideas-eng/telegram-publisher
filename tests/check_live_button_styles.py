@@ -16,7 +16,9 @@ def photo():
 
 
 def sig(entities):
-    return sorted((type(e).__name__,e.offset,e.length,getattr(e,'url','')) for e in entities or [])
+    result = sorted((type(e).__name__,e.offset,e.length,getattr(e,'url','')) for e in entities or [])
+    print('SYNTHETIC ENTITY SIGNATURE:',result)
+    return result
 
 
 async def main():
@@ -30,7 +32,10 @@ async def main():
     token,name=bot_settings()
     assert name=='myberlin_media_bot'
     user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
-    marker='HORIZONT SYNTHETIC BUTTON TEST '+uuid.uuid4().hex
+    prefix='HORIZONT SYNTHETIC BUTTON TEST '+uuid.uuid4().hex+'\n'
+    head='Проверка фото, текста и четырёх кнопок.'
+    tail='Подробнее'
+    marker=prefix+head+'\n'+tail
     when=(datetime.now(timezone.utc)+timedelta(days=14)).replace(microsecond=0)
     target=None
     async def exact():
@@ -43,7 +48,7 @@ async def main():
         assert isinstance(entity,types.Channel) and (entity.username or '').lower()=='germany_ukraina'
         target=await user.get_input_entity(entity)
         bot=await user.get_entity(name)
-        entities=[types.MessageEntityBold(0,8),types.MessageEntityTextUrl(9,9,'https://myberlin.online')]
+        entities=[types.MessageEntityBold(len(prefix),len(head)),types.MessageEntityTextUrl(len(prefix+head+'\n'),len(tail),'https://myberlin.online/berlin-life')]
         assert not await exact()
         msg=await send_inline_photo(user,target,marker,photo(),when,entities,pairs,lambda:True,sig,danger_indices=warning)
         found=await exact()
