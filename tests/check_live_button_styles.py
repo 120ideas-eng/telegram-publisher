@@ -94,7 +94,7 @@ async def main():
             def to_text(t):
                 return types.TextWithEntities(text=t,entities=[])
             opts=[types.PollAnswer(text=to_text(v),option=bytes([i])) for i,v in enumerate(['Короткие новости','Подробные обзоры','Фото и видео'])]
-            poll=types.Poll(id=0,question=to_text(q),answers=opts)
+            poll=types.Poll(id=0,question=to_text(q),answers=opts,hash=0)
             pp=await user.send_message(peer,file=types.InputMediaPoll(poll=poll),silent=True)
             assert (await user.get_messages(peer,ids=pp.id)).media.poll
             print('DEMO POLL',pp.id,flush=True)
@@ -116,14 +116,17 @@ async def main():
                 # The builder uploads to Telegram without sending a visible message.
                 fids=[]
                 for i in range(3):
-                    media=await event.builder.photo(picture(i),id=nonce+str(i),text='demo')
-                    fids.append(utils.pack_bot_file_id(media.photo))
+                    uploaded=await bot.upload_file(picture(i))
+                    media=await bot(functions.messages.UploadMediaRequest(peer=types.InputPeerSelf(),media=types.InputMediaUploadedPhoto(file=uploaded)))
+                    encoded=utils.pack_bot_file_id(media.photo)
+                    assert isinstance(encoded,str) and encoded, 'No usable Bot API photo file ID'
+                    fids.append(encoded)
                 rich_html=('<h1>MYBERLIN DEMO 01.01.2027 | 4</h1><p>Фото между абзацами:</p>'
                     '<img src="tg://photo?id=blue"><p>Текст продолжается после изображения.</p>'
                     '<h2>Карусель</h2><tg-slideshow><img src="tg://photo?id=blue"><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-slideshow>'
                     '<h2>Коллаж</h2><tg-collage><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-collage>'
                     '<blockquote>Цитата для главной мысли.</blockquote><details><summary>Нажми, чтобы раскрыть</summary><p>Подробности видны после нажатия.</p></details>')
-                rich_data={'html':rich_html,'media':[{'id':k,'media':v,'type':'photo'} for k,v in zip(['blue','green','orange'],fids)]}
+                rich_data={'html':rich_html,'media':[{'id':k,'media':{'type':'photo','media':v}} for k,v in zip(['blue','green','orange'],fids)]}
                 result={'type':'article','id':nonce,'title':'Rich Message: демонстрация','input_message_content':{'rich_message':rich_data}}
                 qid=getattr(event.query,'query_id',None)
                 if qid is None: raise RuntimeError('No inline query ID')
