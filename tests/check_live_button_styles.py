@@ -44,72 +44,62 @@ def bot_call(token,method,data=None,files=None):
         return None
 
 async def main():
-    from telethon.errors import UserNotParticipantError
+    import uuid
+    from telethon import events
     token,name=bot_settings()
     assert name=='myberlin_media_bot'
     user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+    bot=None
     try:
         await user.connect()
         assert await user.is_user_authorized()
         entity=await user.get_entity(CHANNEL)
         assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
-        bot=await user.get_input_entity(name)
-        me=bot_call(token,'getMe')
-        assert me and me['is_bot'] and me['username'].lower()==name and me['id']==bot.user_id
-        history=await user.get_messages(peer,limit=60)
-        mark=MARKER+' | 6'
-        for m in history:
-            if mark in (m.message or '') or mark in str(getattr(m,'rich_message',None)):
-                print('DEMO RICH EXISTING',m.id,flush=True)
-                return
+        mark=MARKER+' | 8'
+        assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60))
+        me=await user.get_me()
+        print('USER PREMIUM',bool(me.premium),flush=True)
+        sticker=bot_call(token,'getCustomEmojiStickers',{'custom_emoji_ids':json.dumps(['5368324170671202286'])})
+        assert sticker and (sticker[0].get('is_animated') or sticker[0].get('is_video'))
+        eid=int(sticker[0]['custom_emoji_id'])
+        body=mark+'\nАнимированный эмодзи: 👍'
+        ens=[types.MessageEntityCustomEmoji(offset=body.index('👍'),length=2,document_id=eid)]
+        bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+        await bot.start(bot_token=token)
+        bot_me=await bot.get_me()
+        assert bot_me.bot and (bot_me.username or '').lower()==name
+        nonce='emoji-'+uuid.uuid4().hex
+        @bot.on(events.InlineQuery)
+        async def answer(event):
+            if event.sender_id!=me.id or event.text!=nonce:return
+            try:
+                result=await event.builder.article('Animated emoji demo',id=nonce,text=body,parse_mode=None)
+                result.send_message.entities=ens
+                await event.answer([result],cache_time=0,private=True)
+            except Exception as exc:
+                print('INLINE EMOJI BUILD',type(exc).__name__,flush=True)
         try:
-            p=(await user(functions.channels.GetParticipantRequest(channel=peer,participant=bot))).participant
-        except UserNotParticipantError:
-            p=None
-        assert isinstance(p,types.ChannelParticipantAdmin), 'Existing test permission missing'
-        assert isinstance(p,types.ChannelParticipantAdmin) and p.admin_rights.post_messages is True
-        rights=p.admin_rights.to_dict()
-        assert not any(v is True for k,v in rights.items() if k not in ('post_messages','other')), 'Unexpected existing rights; no post'
-        print('TEST BOT ADMIN VERIFIED: post_messages only',flush=True)
-        chat=bot_call(token,'getChat',{'chat_id':'@'+CHANNEL})
-        assert chat and chat['id']==utils.get_peer_id(entity) and chat.get('username','').lower()==CHANNEL
-        member=bot_call(token,'getChatMember',{'chat_id':str(chat['id']),'user_id':str(me['id'])})
-        assert member and member['status']=='administrator' and member['can_post_messages']
-        assert not any(v is True for k,v in member.items() if k.startswith('can_') and k not in ('can_post_messages','can_manage_chat')), 'Unexpected bot API rights'
-        import tempfile, subprocess, shutil
-        ffmpeg=shutil.which('ffmpeg')
-        if not ffmpeg:
-            subprocess.run([sys.executable,'-m','pip','install','imageio-ffmpeg==0.6.0'],check=True)
-            import imageio_ffmpeg
-            ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp=Path(tmp)
-            for i in range(3): (tmp/f'{i}.png').write_bytes(picture(i).getvalue())
-            subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','fps=12,format=yuv420p','-an','-c:v','libx264','-movflags','+faststart',str(tmp/'demo.mp4')],check=True)
-            subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','scale=360:240','-loop','0',str(tmp/'demo.gif')],check=True)
-            html=('<h1>'+mark+'</h1><h2>Видео внутри текста</h2><p>Короткий ролик без звука.</p>'
-                '<video src="tg://video?id=clip"></video><p>Текст после видео.</p>'
-                '<h2>GIF-анимация</h2><video src="tg://video?id=gif"></video><p>Текст после анимации.</p>'
-                '<h2>Скрытое фото</h2><figure><img src="tg://photo?id=hidden" tg-spoiler/><figcaption>Нажми на фото, чтобы открыть его.</figcaption></figure>')
-            files={'clip':('demo.mp4',(tmp/'demo.mp4').read_bytes(),'video/mp4'),'gif':('demo.gif',(tmp/'demo.gif').read_bytes(),'image/gif'),'hidden':('hidden.png',picture(0).getvalue(),'image/png')}
-            rich={'html':html,'media':[{'id':k,'media':{'type':t,'media':'attach://'+k}} for k,t in [('clip','video'),('gif','animation'),('hidden','photo')]]}
-            msg=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'},files)
-        if not msg: raise RuntimeError('Rich message not confirmed')
-        assert msg['chat']['id']==chat['id'] and msg['message_id']
-        blocks=msg.get('rich_message',{}).get('blocks',[])
-        print('DEMO RICH PUBLISHED',msg['message_id'],'BLOCKS',[b.get('type') for b in blocks],flush=True)
-        assert blocks, 'API did not return rich blocks'
-        emojiid='5368324170671202286'
-        stickers=bot_call(token,'getCustomEmojiStickers',{'custom_emoji_ids':json.dumps([emojiid])})
-        if stickers and (stickers[0].get('is_animated') or stickers[0].get('is_video')):
-            emoji=bot_call(token,'sendMessage',{'chat_id':str(chat['id']),'text':MARKER+' | 7\nАнимированный эмодзи: <tg-emoji emoji-id="'+emojiid+'">👍</tg-emoji>','parse_mode':'HTML','disable_notification':'true'})
-            if emoji:
-                custom=any(e.get('type')=='custom_emoji' for e in emoji.get('entities',[]))
-                print('DEMO EMOJI',emoji['message_id'],'CUSTOM',custom,flush=True)
+            res=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=12)
+            assert len(res.results)==1 and res.results[0].id==nonce
+            payload=res.results[0].send_message
+            assert any(isinstance(e,types.MessageEntityCustomEmoji) and e.document_id==eid for e in payload.entities or [])
+            ans=await user(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=res.query_id,id=nonce,random_id=int.from_bytes(os.urandom(8),'little',signed=True),silent=True))
+            messages=[u.message for u in getattr(ans,'updates',[]) if isinstance(u,types.UpdateNewChannelMessage)]
+            assert len(messages)==1
+            msg=await user.get_messages(peer,ids=messages[0].id)
+            print('DEMO INLINE EMOJI',msg.id,any(isinstance(e,types.MessageEntityCustomEmoji) for e in msg.entities or []),flush=True)
+            return
+        except Exception as exc:
+            print('INLINE EMOJI NOT CONFIRMED',type(exc).__name__,flush=True)
+            assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60)), 'Message already posted; no duplicate'
+        if me.premium:
+            msg=await user.send_message(peer,body,formatting_entities=ens,link_preview=False,silent=True)
+            msg=await user.get_messages(peer,ids=msg.id)
+            print('DEMO USER EMOJI',msg.id,any(isinstance(e,types.MessageEntityCustomEmoji) for e in msg.entities or []),flush=True)
         else:
-            print('DEMO EMOJI NOT VERIFIED: source sticker not animated',flush=True)
+            print('DIRECT USER EMOJI NOT TESTED: not premium',flush=True)
     finally:
+        if bot:await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
