@@ -58,7 +58,7 @@ async def main():
         me=bot_call(token,'getMe')
         assert me and me['is_bot'] and me['username'].lower()==name and me['id']==bot.user_id
         history=await user.get_messages(peer,limit=60)
-        mark=MARKER+' | 5'
+        mark=MARKER+' | 6'
         for m in history:
             if mark in (m.message or '') or mark in str(getattr(m,'rich_message',None)):
                 print('DEMO RICH EXISTING',m.id,flush=True)
@@ -67,10 +67,7 @@ async def main():
             p=(await user(functions.channels.GetParticipantRequest(channel=peer,participant=bot))).participant
         except UserNotParticipantError:
             p=None
-        if not isinstance(p,types.ChannelParticipantAdmin):
-            assert not isinstance(p,types.ChannelParticipantCreator)
-            await user(functions.channels.EditAdminRequest(channel=peer,user_id=bot,admin_rights=types.ChatAdminRights(post_messages=True),rank=''))
-        p=(await user(functions.channels.GetParticipantRequest(channel=peer,participant=bot))).participant
+        assert isinstance(p,types.ChannelParticipantAdmin), 'Existing test permission missing'
         assert isinstance(p,types.ChannelParticipantAdmin) and p.admin_rights.post_messages is True
         rights=p.admin_rights.to_dict()
         assert not any(v is True for k,v in rights.items() if k not in ('post_messages','other')), 'Unexpected existing rights; no post'
@@ -80,19 +77,34 @@ async def main():
         member=bot_call(token,'getChatMember',{'chat_id':str(chat['id']),'user_id':str(me['id'])})
         assert member and member['status']=='administrator' and member['can_post_messages']
         assert not any(v is True for k,v in member.items() if k.startswith('can_') and k not in ('can_post_messages','can_manage_chat')), 'Unexpected bot API rights'
-        html=('<h1>'+mark+'</h1><p>Пример таблицы в публикации (условные данные):</p>'
-            '<table bordered striped><tr><th>Тема</th><th>Формат</th></tr><tr><td>Экскурсия</td><td>Офлайн</td></tr><tr><td>Лекция</td><td>Онлайн</td></tr><tr><td>Встреча</td><td>Офлайн</td></tr></table>'
-            '<h2>Карта Берлина</h2><figure><tg-map lat="52.52" long="13.405" zoom="13"/><figcaption>Пример карты в тексте</figcaption></figure>'
-            '<h2>Кнопки внутри поста</h2><p>Подробнее: <tg-button type="url" style="primary" url="https://myberlin.online">Наш сайт</tg-button></p>'
-            '<tg-button-row><tg-button type="url" style="primary" url="https://myberlin.online">myBERLIN.online</tg-button><tg-button type="url" url="https://t.me/myBerlin_online">Наш канал</tg-button></tg-button-row>'
-            '<hr/><p>Текст после кнопок и разделительной линии.</p>')
-        rich={'html':html}
-        msg=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'})
+        import tempfile, subprocess
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp=Path(tmp)
+            for i in range(3): (tmp/f'{i}.png').write_bytes(picture(i).getvalue())
+            subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','fps=12,format=yuv420p','-an','-c:v','libx264','-movflags','+faststart',str(tmp/'demo.mp4')],check=True)
+            subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-framerate','1','-i',str(tmp/'%d.png'),'-vf','scale=360:240','-loop','0',str(tmp/'demo.gif')],check=True)
+            html=('<h1>'+mark+'</h1><h2>Видео внутри текста</h2><p>Короткий ролик без звука.</p>'
+                '<video src="tg://video?id=clip"></video><p>Текст после видео.</p>'
+                '<h2>GIF-анимация</h2><video src="tg://video?id=gif"></video><p>Текст после анимации.</p>'
+                '<h2>Скрытое фото</h2><figure><img src="tg://photo?id=hidden" tg-spoiler/><figcaption>Нажми на фото, чтобы открыть его.</figcaption></figure>')
+            files={'clip':('demo.mp4',(tmp/'demo.mp4').read_bytes(),'video/mp4'),'gif':('demo.gif',(tmp/'demo.gif').read_bytes(),'image/gif'),'hidden':('hidden.png',picture(0).getvalue(),'image/png')}
+            rich={'html':html,'media':[{'id':k,'media':{'type':t,'media':'attach://'+k}} for k,t in [('clip','video'),('gif','animation'),('hidden','photo')]]}
+            msg=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich,ensure_ascii=False),'disable_notification':'true'},files)
         if not msg: raise RuntimeError('Rich message not confirmed')
         assert msg['chat']['id']==chat['id'] and msg['message_id']
         blocks=msg.get('rich_message',{}).get('blocks',[])
         print('DEMO RICH PUBLISHED',msg['message_id'],'BLOCKS',[b.get('type') for b in blocks],flush=True)
         assert blocks, 'API did not return rich blocks'
+        emojiid='5368324170671202286'
+        stickers=bot_call(token,'getCustomEmojiStickers',{'custom_emoji_ids':json.dumps([emojiid])})
+        if stickers and (stickers[0].get('is_animated') or stickers[0].get('is_video')):
+            emoji=bot_call(token,'sendMessage',{'chat_id':str(chat['id']),'text':MARKER+' | 7\nАнимированный эмодзи: <tg-emoji emoji-id="'+emojiid+'">👍</tg-emoji>','parse_mode':'HTML','disable_notification':'true'})
+            if emoji:
+                custom=any(e.get('type')=='custom_emoji' for e in emoji.get('entities',[]))
+                print('DEMO EMOJI',emoji['message_id'],'CUSTOM',custom,flush=True)
+        else:
+            print('DEMO EMOJI NOT VERIFIED: source sticker not animated',flush=True)
     finally:
         await user.disconnect()
 asyncio.run(main())
