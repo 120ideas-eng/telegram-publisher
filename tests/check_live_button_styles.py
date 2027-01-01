@@ -44,77 +44,105 @@ def bot_call(token,method,data=None,files=None):
         return None
 
 async def main():
+    import uuid, inspect
+    from telethon import events
+    mark=MARKER+' | 3'
     token,name=bot_settings()
     assert name=='myberlin_media_bot'
     user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+    bot=None
     try:
         await user.connect()
         assert await user.is_user_authorized()
         entity=await user.get_entity(CHANNEL)
         assert isinstance(entity,types.Channel) and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
-        history=await user.get_messages(peer,limit=30)
-        queue=(await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
-        if any(MARKER in (m.message or '') for m in list(history)+list(queue)):
-            raise RuntimeError('Demo already exists. No duplicate writes.')
-        bot=await user.get_entity(name)
-        # Native colored buttons, using precisely the tested production transport.
-        pairs=(('Открыть сайт',BASE),('Календарь мероприятий',BASE+'/calendar'),('Перейти в канал','https://t.me/myBerlin_online'),('Внимание: пример предупреждения',BASE+'/berlin-life'))
-        head='Четыре цвета кнопок в Telegram'
-        prefix=MARKER+' | 1\n\n'
-        text=prefix+head+'\n\nОбычная публикация с изображением, форматированием и настоящими кнопками.\n\nПодробнее'
-        offset=len(text)-len('Подробнее')
-        ens=[types.MessageEntityBold(len(prefix),len(head)),types.MessageEntityTextUrl(offset,len('Подробнее'),BASE+'/berlin-life')]
-        when=(datetime.now(timezone.utc)+timedelta(seconds=105)).replace(microsecond=0)
-        msg=await send_inline_photo(user,peer,text,picture(0),when,ens,pairs,lambda:True,sig,danger_indices=(3,))
-        queued=(await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
-        assert any(m.id==msg.id and m.message==text and markup_matches(m,pairs,check_style=True,danger_indices=(3,)) for m in queued)
-        print('DEMO BUTTONS SCHEDULED',msg.id,when.isoformat(),flush=True)
-        # Rich message: real slideshow, collage and inline image in the body.
-        # This is a separate Bot API capability; never change channel permissions.
-        me=bot_call(token,'getMe')
-        assert me and me.get('username','').lower()==name and me.get('id')==bot.id
-        chat=bot_call(token,'getChat',{'chat_id':'@'+CHANNEL})
-        rich=None
-        if chat and chat.get('username','').lower()==CHANNEL and chat.get('id')==utils.get_peer_id(entity):
-            member=bot_call(token,'getChatMember',{'chat_id':str(chat['id']),'user_id':str(bot.id)})
-            if member and (member.get('status')=='creator' or member.get('can_post_messages')):
-                rich_html=('<h1>MYBERLIN DEMO 01.01.2027 | 2</h1><p>Настоящее интерактивное оформление: изображение между абзацами, слайд-шоу и коллаж.</p>'
-                    '<h2>Фото внутри материала</h2><img src="tg://photo?id=cover"><p>Текст продолжается после изображения. Это единая публикация.</p>'
+        history=await user.get_messages(peer,limit=50)
+        if any(mark in (m.message or '') for m in history):
+            raise RuntimeError('Second demo already exists, no duplicate writes')
+        # Normal Telegram text features, one clearly marked sample.
+        parts=[(mark,None),('Форматирование Telegram',types.MessageEntityBold),
+               ('Жирный заголовок',types.MessageEntityBold),('Курсив для акцента',types.MessageEntityItalic),
+               ('Подчёркнутый текст',types.MessageEntityUnderline),('Перечёркнутый текст',types.MessageEntityStrike),
+               ('Нажми на скрытый текст: секрет открыт!',None),
+               ('Обычная цитата: выделяем главное.',types.MessageEntityBlockquote),
+               ('Раскрывающаяся цитата: можно спрятать длинное пояснение.\nВторая строка подробностей.\nТретья строка.\nЧетвёртая строка.\nПятая строка.',None),
+               ('Перейти на myBERLIN.online',None)]
+        body='\n\n'.join(x[0] for x in parts)
+        ens=[]
+        for t,cls in parts:
+            if cls:
+                ens.append(cls(offset=body.index(t),length=len(t)))
+        hidden='секрет открыт!'
+        ens.append(types.MessageEntitySpoiler(body.index(hidden),len(hidden)))
+        expandable=parts[-2][0]
+        if 'collapsed' in inspect.signature(types.MessageEntityBlockquote).parameters:
+            ens.append(types.MessageEntityBlockquote(offset=body.index(expandable),length=len(expandable),collapsed=True))
+        else:
+            ens.append(types.MessageEntityBlockquote(offset=body.index(expandable),length=len(expandable)))
+        link=parts[-1][0]
+        ens.append(types.MessageEntityTextUrl(body.index(link),len(link),BASE))
+        msg=await user.send_message(peer,body,formatting_entities=ens,link_preview=False,silent=True)
+        check=await user.get_messages(peer,ids=msg.id)
+        assert check and sig(check.entities)==sig(ens)
+        print('DEMO FORMAT',check.id,[(type(e).__name__,getattr(e,'collapsed',None)) for e in check.entities],flush=True)
+        # Native poll. Not a real survey; no attendee information.
+        try:
+            q='MYBERLIN DEMO | Какой формат удобнее?'
+            def to_text(t):
+                return types.TextWithEntities(text=t,entities=[])
+            opts=[types.PollAnswer(text=to_text(v),option=bytes([i])) for i,v in enumerate(['Короткие новости','Подробные обзоры','Фото и видео'])]
+            poll=types.Poll(id=0,question=to_text(q),answers=opts)
+            pp=await user.send_message(peer,file=types.InputMediaPoll(poll=poll),silent=True)
+            assert (await user.get_messages(peer,ids=pp.id)).media.poll
+            print('DEMO POLL',pp.id,flush=True)
+        except Exception as exc:
+            print('POLL NOT CONFIRMED:',type(exc).__name__,flush=True)
+        # Attempt a true Rich Message by inline answer, no admin permission change.
+        bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+        await bot.start(bot_token=token)
+        bot_me=await bot.get_me()
+        assert bot_me.bot and (bot_me.username or '').lower()==name
+        me=await user.get_me()
+        nonce='rich-'+uuid.uuid4().hex
+        outcome=asyncio.Event()
+        @bot.on(events.InlineQuery)
+        async def answer(event):
+            if event.sender_id!=me.id or event.text!=nonce:return
+            try:
+                # The builder uploads to Telegram without sending a visible message.
+                fids=[]
+                for i in range(3):
+                    media=await event.builder.photo(picture(i),id=nonce+str(i),text='demo')
+                    fids.append(utils.pack_bot_file_id(media.photo))
+                rich_html=('<h1>MYBERLIN DEMO 01.01.2027 | 4</h1><p>Фото между абзацами:</p>'
+                    '<img src="tg://photo?id=blue"><p>Текст продолжается после изображения.</p>'
                     '<h2>Карусель</h2><tg-slideshow><img src="tg://photo?id=blue"><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-slideshow>'
-                    '<h2>Коллаж</h2><tg-collage><img src="tg://photo?id=tile1"><img src="tg://photo?id=tile2"></tg-collage>'
-                    '<h2>Ещё возможности</h2><blockquote>Цитату можно использовать для главной мысли.</blockquote>'
-                    '<details><summary>Нажми, чтобы раскрыть</summary><p>Этот абзац скрыт до нажатия.</p></details>'
-                    '<p><b>Жирный</b>, <i>курсив</i>, <u>подчёркивание</u> и <a href="https://myberlin.online">скрытая ссылка</a>.</p>')
-                names=['cover','blue','green','orange','tile1','tile2']
-                rich_data={'html':rich_html,'media':[{'id':k,'media':{'type':'photo','media':'attach://'+k}} for k in names]}
-                ff={k:(k+'.png',picture(i%3).getvalue(),'image/png') for i,k in enumerate(names)}
-                rich=bot_call(token,'sendRichMessage',{'chat_id':str(chat['id']),'rich_message':json.dumps(rich_data,ensure_ascii=False),'disable_notification':'true'},ff)
-                if rich:
-                    assert rich.get('chat',{}).get('id')==chat['id'] and isinstance(rich.get('message_id'),int)
-                    blocks=(rich.get('rich_message') or {}).get('blocks') or []
-                    bt=[b.get('type') for b in blocks]
-                    print('DEMO RICH', rich['message_id'], 'BLOCKS',bt,flush=True)
-                    if not {'photo','slideshow','collage'}.issubset(set(bt)):
-                        print('RICH: returned result missing one or more requested block types')
-            else: print('RICH: bot has no posting permission in test channel; no permission changed.')
-        else: print('RICH: Bot API test channel could not be verified.')
-        # Native album is deliberately a separate example.
-        if not rich:
-            album=await user.send_file(peer,[picture(0),picture(1),picture(2)],caption=MARKER+' | 2\n\nОбычный альбом из трёх изображений (не Rich Message).',silent=True)
-            assert len(album)==3 and len({m.grouped_id for m in album})==1 and album[0].grouped_id
-            print('DEMO ALBUM',','.join(str(m.id) for m in album),flush=True)
-        # Verify published button sample, not just its scheduled ID.
-        deadline=asyncio.get_running_loop().time()+150
-        while asyncio.get_running_loop().time()<deadline:
-            history=await user.get_messages(peer,limit=20)
-            found=[m for m in history if m.message==text]
-            if found:
-                assert len(found)==1 and found[0].via_bot_id==bot.id and found[0].photo and markup_matches(found[0],pairs,check_style=True,danger_indices=(3,))
-                print('DEMO BUTTONS PUBLISHED',found[0].id,flush=True)
-                return
-            await asyncio.sleep(5)
-        print('DEMO BUTTONS: still scheduled/unconfirmed after waiting, do not duplicate.',flush=True)
+                    '<h2>Коллаж</h2><tg-collage><img src="tg://photo?id=green"><img src="tg://photo?id=orange"></tg-collage>'
+                    '<blockquote>Цитата для главной мысли.</blockquote><details><summary>Нажми, чтобы раскрыть</summary><p>Подробности видны после нажатия.</p></details>')
+                rich_data={'html':rich_html,'media':[{'id':k,'media':{'type':'photo','media':v}} for k,v in zip(['blue','green','orange'],fids)]}
+                result={'type':'article','id':nonce,'title':'Rich Message: демонстрация','input_message_content':{'rich_message':rich_data}}
+                qid=getattr(event.query,'query_id',None)
+                if qid is None: raise RuntimeError('No inline query ID')
+                ok=await asyncio.to_thread(bot_call,token,'answerInlineQuery',{'inline_query_id':str(qid),'results':json.dumps([result],ensure_ascii=False),'cache_time':'0','is_personal':'true'})
+                print('RICH INLINE ANSWER',bool(ok),flush=True)
+            except Exception as exc:
+                print('RICH INLINE BUILD:',type(exc).__name__,flush=True)
+            finally:outcome.set()
+        try:
+            results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=50)
+            assert len(results.results)==1 and results.results[0].id==nonce
+            payload=results.results[0].send_message
+            # Refuse to send unexpected fallback output.
+            assert 'rich' in type(payload).__name__.lower() or getattr(payload,'rich_message',None) is not None
+            response=await user(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=results.query_id,id=nonce,random_id=int.from_bytes(os.urandom(8),'little',signed=True),silent=True))
+            updates=list(getattr(response,'updates',[]) or [])
+            messages=[u.message for u in updates if isinstance(u,types.UpdateNewChannelMessage)]
+            assert len(messages)==1
+            print('DEMO RICH INLINE PUBLISHED',messages[0].id,flush=True)
+        except Exception as exc:
+            print('RICH INLINE NOT CONFIRMED:',type(exc).__name__,flush=True)
     finally:
+        if bot:await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
