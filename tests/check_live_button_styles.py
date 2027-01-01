@@ -1,17 +1,138 @@
-"""Read-only verification of the user-requested expandable test message; never sends."""
-import asyncio, os
-from telethon import TelegramClient, types
+"""One-time owner-approved native queue replacement: saldo_de, 2 January, 05:20–05:22 Berlin."""
+import asyncio, io, os, sys, json, uuid, subprocess, html
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+sys.path.insert(0,'.')
+from telethon import TelegramClient, types, functions, utils, events
 from telethon.sessions import StringSession
+from inline_buttons import bot_settings
+
+CHANNEL='saldo_de'
+OLD=540
+DATE=datetime(2027,1,2,5,20,tzinfo=ZoneInfo('Europe/Berlin')).astimezone(timezone.utc)
+Q=[
+("Светлана – индивидуальный предприниматель. На 31 декабря 2026 года на банковском счёте её ИП осталось 2 450 €. Считаются ли эти деньги доходом за январь 2027 года?",["Да, это доход января","Нет, это остаток средств на начало года","Да, но только после первой покупки января"],
+"✅ Нет, это остаток средств на начало года.","2 450 € – это остаток денежных средств на начало нового года, а не новый доход. Если записать эту сумму как доход января, она будет учтена повторно. В начале года её нужно отразить как начальный остаток на счёте.",[("Anfangsbestand","начальный остаток"),("Schlussbestand","конечный остаток")],[("§ 11 EStG","https://www.gesetze-im-internet.de/estg/__11.html")]),
+("Светлана – индивидуальный предприниматель. Она оплатила банковской картой своего ИП покупки на 72 €: канцтовары для работы на 48 € и продукты домой на 24 €. Какую сумму нужно учесть в качестве предпринимательских расходов?",["72 €","48 €","24 €"],
+"✅ 48 €.","Один платёж в учёте разделяется на две операции:<br>48 € – Betriebsausgaben.<br>24 € – Privatentnahme.",[("Betriebsausgaben","предпринимательские расходы"),("Privatentnahme","личное изъятие средств")],[("§ 4 EStG","https://www.gesetze-im-internet.de/estg/__4.html"),("§ 12 EStG","https://www.gesetze-im-internet.de/estg/__12.html")]),
+("Светлана – индивидуальный предприниматель. Она перечислила 500 € со своего предпринимательского банковского счёта на счёт PayPal Business. Как классифицировать эту операцию?",["Betriebsausgabe","Betriebseinnahme","Geldtransit"],
+"✅ Geldtransit.","Перевод между двумя счетами одного предприятия не увеличивает и не уменьшает прибыль.",[("Betriebsausgabe","предпринимательский расход"),("Betriebseinnahme","предпринимательский доход"),("Geldtransit","перемещение средств между собственными счетами")],[("Lexware – Geldtransit","https://help.lexware.de/de-form/articles/548145-geldtransit-umbuchungen-zwischen-bankkonto-kreditkarte-paypal-und-kasse-buchen")])
+]
+def cover(n):
+    try:
+        from PIL import Image,ImageDraw,ImageFont
+    except ImportError:
+        subprocess.run([sys.executable,'-m','pip','install','Pillow','--quiet'],check=True)
+        from PIL import Image,ImageDraw,ImageFont
+    im=Image.new('RGB',(1500,1500),'#000000'); draw=ImageDraw.Draw(im)
+    gold='#e6c068'
+    regular='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+    bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+    def center(text,y,font): draw.text((750,y),text,font=font,fill=gold,anchor='mm')
+    center('ВИКТОРИНА',420,ImageFont.truetype(regular,104))
+    center(f'Вопрос № {n}',595,ImageFont.truetype(bold,132))
+    center('https://t.me/saldo_de',1300,ImageFont.truetype(regular,62))
+    center('www.myBERLIN.online',1390,ImageFont.truetype(regular,62))
+    f=io.BytesIO(); im.save(f,'PNG'); f.seek(0); f.name=f'quiz-{n}.png'; return f
+def richness(item, fid):
+    question,options,answer,explanation,gloss,sources=item
+    q=html.escape(question)
+    options=''.join('<li>'+html.escape(o)+'</li>' for o in options)
+    glossary='<br>'.join('<i>'+html.escape(k)+'</i> – '+html.escape(v) for k,v in gloss)
+    refs=', '.join('<a href="'+html.escape(url,quote=True)+'">'+html.escape(label)+'</a>' for label,url in sources)
+    body='<img src="tg://photo?id=cover"><p>'+q+'</p><ul>'+options+'</ul><details><summary>Нажми, чтобы раскрыть ответ</summary><p><b>'+html.escape(answer)+'</b></p><p>'+explanation+'</p><p>'+glossary+'</p><p>Источник: '+refs+'</p></details>'
+    return {'html':body,'media':[{'id':'cover','media':{'type':'photo','media':fid}}]}
+def bot_call(token,method,data):
+    import requests
+    try:
+        res=requests.post('https://api.telegram.org/bot'+token+'/'+method,data=data,timeout=25)
+        body=res.json()
+        if body.get('ok'): return body['result']
+        print('BOT API error',method,res.status_code,body.get('error_code'),str(body.get('description',''))[:180],flush=True)
+        return None
+    except Exception as exc:
+        print('BOT API transport',type(exc).__name__,flush=True)
+        return None
+async def queue(user,peer):
+    return (await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
+def rich_ok(msg, question, bot_id):
+    rich=getattr(msg,'rich_message',None)
+    return rich is not None and question in str(rich) and 'PageBlockPhoto' in str(rich) and 'PageBlockDetails' in str(rich) and msg.via_bot_id==bot_id
 async def main():
-    user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+    token,name=bot_settings()
+    assert name=='myberlin_media_bot'
+    api_id=int(os.environ['TELEGRAM_API_ID']); api_hash=os.environ['TELEGRAM_API_HASH']
+    user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),api_id,api_hash)
+    bot=TelegramClient(StringSession(),api_id,api_hash)
+    new=[]
     try:
         await user.connect()
         assert await user.is_user_authorized()
-        channel=await user.get_entity('germany_ukraina')
-        assert isinstance(channel,types.Channel) and channel.broadcast and (channel.username or '').lower()=='germany_ukraina'
-        msg=await user.get_messages(channel,ids=4552)
-        assert msg and msg.id==4552
-        print('READ-ONLY EXPANDABLE MESSAGE VERIFIED',msg.id,flush=True)
+        entity=await user.get_entity(CHANNEL)
+        assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
+        peer=await user.get_input_entity(entity)
+        assert datetime.now(timezone.utc)<DATE
+        before=await queue(user,peer)
+        old=next((m for m in before if m.id==OLD),None)
+        assert old and old.date==DATE and 'Новый год начался' in (old.message or '') and '2 450' in (old.message or ''),'Old scheduled post not exact'
+        assert not any(any(item[0] in str(m) for item in Q) for m in before),'Quiz already present'
+        assert not any(m.id!=OLD and DATE<=m.date<=DATE.replace(minute=22) for m in before),'Existing time collision'
+        print('ORIGINAL VERIFIED',OLD,old.date.isoformat(),flush=True)
+        await bot.start(bot_token=token)
+        bot_me=await bot.get_me()
+        assert bot_me.bot and bot_me.username.lower()==name
+        me=await user.get_me()
+        # Upload media only; no message is sent. Telegram allows uploaded media to be used by inline rich result.
+        bot_peer=await bot.get_input_entity(CHANNEL)
+        payload={}
+        for i,item in enumerate(Q,1):
+            upload=await bot.upload_file(cover(i))
+            media=await bot(functions.messages.UploadMediaRequest(peer=bot_peer,media=types.InputMediaUploadedPhoto(file=upload)))
+            assert isinstance(media,types.MessageMediaPhoto) and media.photo
+            fid=utils.pack_bot_file_id(media.photo)
+            assert fid,'No bot file ID'
+            nonce='rich-quiz-'+uuid.uuid4().hex
+            payload[nonce]=(i,richness(item,fid))
+            print('COVER UPLOADED',i,flush=True)
+        @bot.on(events.InlineQuery)
+        async def answer(event):
+            if event.sender_id!=me.id or event.text not in payload:return
+            i,rich=payload[event.text]
+            result={'type':'article','id':event.text,'title':f'Вопрос № {i}','input_message_content':{'rich_message':rich}}
+            answer_id=str(event.query.query_id & ((1<<64)-1))
+            status=await asyncio.to_thread(bot_call,token,'answerInlineQuery',{'inline_query_id':answer_id,'results':json.dumps([result],ensure_ascii=False),'cache_time':0,'is_personal':'true'})
+            if status:print('INLINE ANSWER OK',i,flush=True)
+        for nonce,(i,rich) in payload.items():
+            results=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=65)
+            assert len(results.results)==1 and results.results[0].id==nonce
+            msg=results.results[0].send_message
+            assert 'rich' in type(msg).__name__.lower() or getattr(msg,'rich_message',None)
+            target=DATE.replace(minute=19+i)
+            ack=await user(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=results.query_id,id=nonce,random_id=int.from_bytes(os.urandom(8),'little',signed=True),schedule_date=target,silent=True))
+            messages=[u.message for u in getattr(ack,'updates',[]) if isinstance(u,types.UpdateNewScheduledMessage)]
+            assert len(messages)==1
+            new.append(messages[0].id)
+            stored=next(m for m in await queue(user,peer) if m.id==new[-1])
+            assert stored.date==target and rich_ok(stored,Q[i-1][0],bot_me.id), 'Rich photo/details not verified'
+            print('QUIZ VERIFIED',i,stored.id,stored.date.isoformat(),flush=True)
+        final=await queue(user,peer)
+        assert len(new)==3 and all(any(m.id==ident for m in final) for ident in new)
+        # Three new posts verified before removing the one expressly replaced.
+        await user(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=[OLD]))
+        final=await queue(user,peer)
+        assert not any(m.id==OLD for m in final)
+        assert all(any(m.id==ident for m in final) for ident in new)
+        assert len([m for m in final if DATE<=m.date<=DATE.replace(minute=22)])==3
+        print('THREE QUIZZES QUEUE VERIFIED',new,flush=True)
+    except Exception as exc:
+        print('QUIZ QUEUE ERROR',type(exc).__name__,str(exc)[:220],flush=True)
+        if new:
+            current=await queue(user,peer)
+            if any(m.id==OLD for m in current):
+                await user(functions.messages.DeleteScheduledMessagesRequest(peer=peer,id=new))
+                print('Roll back new posts; original retained',flush=True)
+        raise
     finally:
+        await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
