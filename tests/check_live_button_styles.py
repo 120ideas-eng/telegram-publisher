@@ -1,5 +1,7 @@
 """One-time owner-authorized removal of an incorrect button from published post."""
-import asyncio, os
+import asyncio, os, sys
+sys.path.insert(0,'.')
+from inline_buttons import bot_settings
 from telethon import TelegramClient, types, functions
 from telethon.sessions import StringSession
 async def main():
@@ -27,7 +29,16 @@ async def main():
         rows=[r for r in rows if r.buttons]
         expected=str(types.ReplyInlineMarkup(rows=rows))
         if any(b.text==bad for b in flat):
-            await user(functions.messages.EditMessageRequest(peer=peer,id=m.id,reply_markup=types.ReplyInlineMarkup(rows=rows)))
+            token,name=bot_settings()
+            bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
+            await bot.start(bot_token=token)
+            try:
+                me=await bot.get_me()
+                assert m.via_bot_id==me.id,'Different inline bot'
+                bot_peer=await bot.get_input_entity('saldo_de')
+                await bot(functions.messages.EditMessageRequest(peer=bot_peer,id=m.id,reply_markup=types.ReplyInlineMarkup(rows=rows)))
+            finally:
+                await bot.disconnect()
         n=await user.get_messages(peer,ids=m.id)
         assert n.message==before and getattr(n.photo,'id',None)==photo and str(n.entities)==entities and str(n.reply_markup)==expected
         print('PUBLISHED BUTTON REMOVED VERIFIED',m.id,'; TEXT PHOTO ENTITIES SECOND BUTTON UNCHANGED',flush=True)
