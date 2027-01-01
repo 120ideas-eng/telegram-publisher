@@ -53,20 +53,18 @@ async def main():
         entity=await user.get_entity(CHANNEL)
         assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
-        mark=MARKER+' | 10'
+        mark=MARKER+' | 11'
         assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60))
-        url=BASE
-        for label,flags in [('A – большая карточка над текстом',{'prefer_large_media':True,'show_above_text':True}),('B – компактная карточка под текстом',{'prefer_small_media':True,'show_above_text':False})]:
-            body=mark+' '+label+'\n\n🌐 Берлин на ладони.\n<a href="'+url+'">Открыть myBERLIN.online</a>'
-            options={'url':url,**flags}
-            result=bot_call(token,'sendMessage',{'chat_id':'@'+CHANNEL,'text':body,'parse_mode':'HTML','link_preview_options':json.dumps(options),'disable_notification':'true'})
-            assert result
-            msg=await user.get_messages(peer,ids=result['message_id'])
-            for i in range(5):
-                if isinstance(msg.media,types.MessageMediaWebPage) and isinstance(msg.media.webpage,types.WebPage):break
-                await asyncio.sleep(2)
-                msg=await user.get_messages(peer,ids=result['message_id'])
-            print('DEMO PREVIEW',label[0],msg.id,'media',type(msg.media).__name__,'webpage',type(getattr(msg.media,'webpage',None)).__name__,'above',bool(msg.invert_media),'large',bool(getattr(msg.media,'force_large_media',False)),'small',bool(getattr(msg.media,'force_small_media',False)),'photo',bool(getattr(getattr(msg.media,'webpage',None),'photo',None)),flush=True)
+        ts=int(datetime(2027,1,3,17,0,tzinfo=timezone.utc).timestamp())
+        body=mark+'\n\n<b>🗓 Онлайн-встреча (пример)</b>\n\nКогда: <tg-time unix="'+str(ts)+'" format="wDT">3 января, 18:00 (Берлин)</tg-time>\n\nНачнётся: <tg-time unix="'+str(ts)+'" format="r">3 января, 18:00 (Берлин)</tg-time>\n\nДата и время адаптируются под ваш часовой пояс. Это тест, не анонс мероприятия.'
+        result=bot_call(token,'sendMessage',{'chat_id':'@'+CHANNEL,'text':body,'parse_mode':'HTML','disable_notification':'true'})
+        assert result
+        ents=[e for e in result.get('entities',[]) if e['type']=='date_time']
+        assert len(ents)==2 and all(e['unix_time']==ts for e in ents)
+        msg=await user.get_messages(peer,ids=result['message_id'])
+        read=[e for e in msg.entities or [] if 'DateTime' in type(e).__name__]
+        assert len(read)==2
+        print('DEMO DATETIME',msg.id,'date-time entities',len(read),'formats',[e['date_time_format'] for e in ents],flush=True)
     finally:
         await user.disconnect()
 asyncio.run(main())
