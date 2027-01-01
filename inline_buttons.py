@@ -134,7 +134,13 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
         if selected.id!=nonce or not getattr(selected,'photo',None):
             raise RuntimeError('Inline photo result missing')
         payload=selected.send_message
-        if payload.message!=content or entity_signature(payload.entities)!=entity_signature(entities) or not markup_matches(payload,pairs,check_style=True,danger_indices=danger_indices):
+        text_ok = payload.message == content
+        entities_ok = entity_signature(payload.entities) == entity_signature(entities)
+        labels_ok = markup_matches(payload,pairs)
+        styles_ok = markup_matches(payload,pairs,check_style=True,danger_indices=danger_indices)
+        if not (text_ok and entities_ok and labels_ok and styles_ok):
+            rows = getattr(getattr(payload, 'reply_markup', None), 'rows', None) or []
+            print('INLINE VALIDATION:', 'text=', text_ok, 'entities=', entities_ok, 'labels/URLs=', labels_ok, 'styles=', styles_ok, 'row sizes=', [len(row.buttons) for row in rows], 'actual styles=', [style_name(b) for row in rows for b in row.buttons], 'expected=', [button_style(url,danger=i in danger_indices) for i,(_,url) in enumerate(pairs)])
             raise RuntimeError('Inline content differs before send')
         if not validate():
             raise RuntimeError('Row/format/time changed before inline send')
