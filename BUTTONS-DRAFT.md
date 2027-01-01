@@ -1,0 +1,3 @@
+# Telegram Publisher inline button review, 2027-01-01
+Base: 18ae868cf2a71c72b37f9ffa0a72deee599ee8b4. Prior working inline photo proof: https://github.com/120ideas-eng/telegram-publisher/actions/runs/51637753991.
+Only new approved rows with configured button pairs use the inline route, never silently fall back to a plain send. Native styles: site blue, calendar green, other channel default. Explicit danger is supported by the markup helper (no automatic inference or spreadsheet schema change). Existing scheduled button posts are not edited or replaced. Tests use synthetic data only in the previously authorized test channel; the main production branch, schedules and spreadsheet are unchanged. No production activation until separate review and approval.
