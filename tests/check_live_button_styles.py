@@ -44,62 +44,28 @@ def bot_call(token,method,data=None,files=None):
         return None
 
 async def main():
-    import uuid
-    from telethon import events
     token,name=bot_settings()
     assert name=='myberlin_media_bot'
     user=TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
-    bot=None
     try:
         await user.connect()
         assert await user.is_user_authorized()
         entity=await user.get_entity(CHANNEL)
         assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
-        mark=MARKER+' | 8'
-        assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60))
-        me=await user.get_me()
-        print('USER PREMIUM',bool(me.premium),flush=True)
-        sticker=bot_call(token,'getCustomEmojiStickers',{'custom_emoji_ids':json.dumps(['5368324170671202286'])})
-        assert sticker and (sticker[0].get('is_animated') or sticker[0].get('is_video'))
-        eid=int(sticker[0]['custom_emoji_id'])
-        body=mark+'\nАнимированный эмодзи: 👍'
-        ens=[types.MessageEntityCustomEmoji(offset=body.index('👍'),length=2,document_id=eid)]
-        bot=TelegramClient(StringSession(),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH'])
-        await bot.start(bot_token=token)
-        bot_me=await bot.get_me()
-        assert bot_me.bot and (bot_me.username or '').lower()==name
-        nonce='emoji-'+uuid.uuid4().hex
-        @bot.on(events.InlineQuery)
-        async def answer(event):
-            if event.sender_id!=me.id or event.text!=nonce:return
-            try:
-                result=await event.builder.article('Animated emoji demo',id=nonce,text=body,parse_mode=None)
-                result.send_message.entities=ens
-                await event.answer([result],cache_time=0,private=True)
-            except Exception as exc:
-                print('INLINE EMOJI BUILD',type(exc).__name__,flush=True)
-        try:
-            res=await asyncio.wait_for(user(functions.messages.GetInlineBotResultsRequest(bot=await user.get_input_entity(name),peer=peer,query=nonce,offset='')),timeout=12)
-            assert len(res.results)==1 and res.results[0].id==nonce
-            payload=res.results[0].send_message
-            assert any(isinstance(e,types.MessageEntityCustomEmoji) and e.document_id==eid for e in payload.entities or [])
-            ans=await user(functions.messages.SendInlineBotResultRequest(peer=peer,query_id=res.query_id,id=nonce,random_id=int.from_bytes(os.urandom(8),'little',signed=True),silent=True))
-            messages=[u.message for u in getattr(ans,'updates',[]) if isinstance(u,types.UpdateNewChannelMessage)]
-            assert len(messages)==1
-            msg=await user.get_messages(peer,ids=messages[0].id)
-            print('DEMO INLINE EMOJI',msg.id,any(isinstance(e,types.MessageEntityCustomEmoji) for e in msg.entities or []),flush=True)
-            return
-        except Exception as exc:
-            print('INLINE EMOJI NOT CONFIRMED',type(exc).__name__,flush=True)
-            assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60)), 'Message already posted; no duplicate'
-        if me.premium:
-            msg=await user.send_message(peer,body,formatting_entities=ens,link_preview=False,silent=True)
-            msg=await user.get_messages(peer,ids=msg.id)
-            print('DEMO USER EMOJI',msg.id,any(isinstance(e,types.MessageEntityCustomEmoji) for e in msg.entities or []),flush=True)
-        else:
-            print('DIRECT USER EMOJI NOT TESTED: not premium',flush=True)
+        mark=MARKER+' | 9'
+        for m in await user.get_messages(peer,limit=60):
+            if isinstance(m.media,types.MessageMediaPoll):
+                q=m.media.poll.question
+                assert mark not in (q if isinstance(q,str) else q.text)
+        question=mark+'\n🏛️ Какой символ Берлина находится на Парижской площади?'
+        options=['Телебашня','Бранденбургские ворота','Колонна Победы']
+        result=bot_call(token,'sendPoll',{'chat_id':'@'+CHANNEL,'question':question,'options':json.dumps([{'text':v} for v in options]),'type':'quiz','is_anonymous':'true','correct_option_ids':json.dumps([1]),'explanation':'Бранденбургские ворота находятся на Парижской площади, в конце бульвара Унтер-ден-Линден.','disable_notification':'true'})
+        assert result and result['poll']['type']=='quiz'
+        assert result['poll'].get('correct_option_ids')==[1]
+        msg=await user.get_messages(peer,ids=result['message_id'])
+        assert isinstance(msg.media,types.MessageMediaPoll) and msg.media.poll.quiz
+        print('DEMO QUIZ',msg.id,'options',len(msg.media.poll.answers),'correct option verified',flush=True)
     finally:
-        if bot:await bot.disconnect()
         await user.disconnect()
 asyncio.run(main())
