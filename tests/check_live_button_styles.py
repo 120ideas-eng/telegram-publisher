@@ -24,9 +24,13 @@ def buttons(m):
     rows=getattr(getattr(m,"reply_markup",None),"rows",[]) or []
     assert len(rows)==2 and all(len(r.buttons)==1 for r in rows),"Unexpected buttons"
     return [r.buttons[0] for r in rows]
+def url(b):
+    value=getattr(b,'url',None) or getattr(getattr(b,'type',None),'url',None)
+    assert isinstance(value,str) and value,'URL button required'
+    return value
 def signature(m):
     return (m.message,esig(m.entities),m.date,getattr(m.photo,"id",None),m.via_bot_id,
-            [(b.text,b.url,style_name(b)) for b in buttons(m)])
+            [(b.text,url(b),style_name(b)) for b in buttons(m)])
 async def queue(user,peer):
     return (await user(functions.messages.GetScheduledHistoryRequest(peer=peer,hash=0))).messages
 async def main():
@@ -48,8 +52,8 @@ async def main():
         assert old.date==WHEN and old.photo and old.via_bot_id
         orig=signature(old)
         btns=buttons(old)
-        assert [(digest(b.text),digest(b.url)) for b in btns]==BUTTONS and [style_name(b) for b in btns]==[None,None]
-        pairs=tuple((b.text,b.url) for b in btns)
+        assert [(digest(b.text),digest(url(b))) for b in btns]==BUTTONS and [style_name(b) for b in btns]==[None,None]
+        pairs=tuple((b.text,url(b)) for b in btns)
         assert markup_matches(old,pairs)
         data=await user.download_media(old.photo,file=bytes)
         assert data and len(data)>1000
