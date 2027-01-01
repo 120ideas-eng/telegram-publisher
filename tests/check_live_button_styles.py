@@ -53,19 +53,20 @@ async def main():
         entity=await user.get_entity(CHANNEL)
         assert isinstance(entity,types.Channel) and entity.broadcast and (entity.username or '').lower()==CHANNEL
         peer=await user.get_input_entity(entity)
-        mark=MARKER+' | 9'
-        for m in await user.get_messages(peer,limit=60):
-            if isinstance(m.media,types.MessageMediaPoll):
-                q=m.media.poll.question
-                assert mark not in (q if isinstance(q,str) else q.text)
-        question=mark+'\n🏛️ Какой символ Берлина находится на Парижской площади?'
-        options=['Телебашня','Бранденбургские ворота','Колонна Победы']
-        result=bot_call(token,'sendPoll',{'chat_id':'@'+CHANNEL,'question':question,'options':json.dumps([{'text':v} for v in options]),'type':'quiz','is_anonymous':'true','correct_option_ids':json.dumps([1]),'explanation':'Бранденбургские ворота находятся на Парижской площади, в конце бульвара Унтер-ден-Линден.','disable_notification':'true'})
-        assert result and result['poll']['type']=='quiz'
-        assert result['poll'].get('correct_option_ids')==[1]
-        msg=await user.get_messages(peer,ids=result['message_id'])
-        assert isinstance(msg.media,types.MessageMediaPoll) and msg.media.poll.quiz
-        print('DEMO QUIZ',msg.id,'options',len(msg.media.poll.answers),'correct option verified',flush=True)
+        mark=MARKER+' | 10'
+        assert not any(mark in (m.message or '') for m in await user.get_messages(peer,limit=60))
+        url=BASE
+        for label,flags in [('A – большая карточка над текстом',{'prefer_large_media':True,'show_above_text':True}),('B – компактная карточка под текстом',{'prefer_small_media':True,'show_above_text':False})]:
+            body=mark+' '+label+'\n\n🌐 Берлин на ладони.\n<a href="'+url+'">Открыть myBERLIN.online</a>'
+            options={'url':url,**flags}
+            result=bot_call(token,'sendMessage',{'chat_id':'@'+CHANNEL,'text':body,'parse_mode':'HTML','link_preview_options':json.dumps(options),'disable_notification':'true'})
+            assert result
+            msg=await user.get_messages(peer,ids=result['message_id'])
+            for i in range(5):
+                if isinstance(msg.media,types.MessageMediaWebPage) and isinstance(msg.media.webpage,types.WebPage):break
+                await asyncio.sleep(2)
+                msg=await user.get_messages(peer,ids=result['message_id'])
+            print('DEMO PREVIEW',label[0],msg.id,'media',type(msg.media).__name__,'webpage',type(getattr(msg.media,'webpage',None)).__name__,'above',bool(msg.invert_media),'large',bool(getattr(msg.media,'force_large_media',False)),'small',bool(getattr(msg.media,'force_small_media',False)),'photo',bool(getattr(getattr(msg.media,'webpage',None),'photo',None)),flush=True)
     finally:
         await user.disconnect()
 asyncio.run(main())
