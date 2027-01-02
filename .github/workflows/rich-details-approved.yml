@@ -20,7 +20,6 @@ jobs:
         run: |
           for test in tests/test_rich_text.py tests/test_publisher.py tests/test_explicit_actions.py tests/test_recovery.py tests/test_rate_limit.py tests/test_inline_buttons.py tests/test_rich_details.py; do env -u GITHUB_ACTIONS python3 "$test" || exit; done
       - name: Exact approved tax targets only
-        if: false # regression-only verification; production execution re-enabled after green CI
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
