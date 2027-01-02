@@ -95,6 +95,11 @@ def markup_matches(message,pairs, *, check_style=False, danger_indices=()):
             return False
     return True
 
+def uses_spoiler(entities):
+    """Spoiler quizzes explicitly require bot attribution without buttons."""
+    return any(type(item).__name__ == 'MessageEntitySpoiler' for item in (entities or ()))
+
+
 def bot_settings():
     import os
     token = os.environ.get('PUBLISHER_INLINE_BOT_TOKEN','').strip()
@@ -118,7 +123,7 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
         if (bot_me.username or '').lower()!=name or not bot_me.bot:
             raise RuntimeError('Production bot identity mismatch')
         me=await user.get_me()
-        layout=styled_markup(pairs,danger_indices=danger_indices)
+        layout=styled_markup(pairs,danger_indices=danger_indices) if pairs else None
         @bot.on(events.InlineQuery)
         async def answer(event):
             if event.sender_id!=me.id or event.text!=nonce:
@@ -136,7 +141,7 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
         payload=selected.send_message
         text_ok = payload.message == content
         entities_ok = entity_signature(payload.entities) == entity_signature(entities)
-        labels_ok = markup_matches(payload,pairs)
+        labels_ok = markup_matches(payload,pairs) and (bool(pairs) or not has_markup(payload))
         styles_ok = markup_matches(payload,pairs,check_style=True,danger_indices=danger_indices)
         if not (text_ok and entities_ok and labels_ok and styles_ok):
             rows = getattr(getattr(payload, 'reply_markup', None), 'rows', None) or []
@@ -152,7 +157,8 @@ async def send_inline_photo(user,channel,content,photo,target,entities,pairs,val
         if len(messages)!=1:
             raise RuntimeError('Scheduled ID not confirmed in send acknowledgment')
         msg=messages[0]
-        if not markup_matches(msg,pairs,check_style=True,danger_indices=danger_indices) or getattr(msg,'via_bot_id',None)!=bot_me.id:
+        if (not markup_matches(msg,pairs,check_style=True,danger_indices=danger_indices)
+                or (not pairs and has_markup(msg)) or getattr(msg,'via_bot_id',None)!=bot_me.id):
             raise RuntimeError('Scheduled buttons or bot attribution differ')
         if getattr(getattr(msg,'photo',None),'id',None)!=selected.photo.id:
             raise RuntimeError('Scheduled photo ID differs')
