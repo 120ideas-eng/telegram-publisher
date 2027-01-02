@@ -1,0 +1,70 @@
+name: Read-only actual 4–8 Jan post audit
+on:
+  push:
+    branches: [date-only-reschedule-isolated-20270102]
+    paths: ['.github/workflows/readonly-audit-jan04-08.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/date-only-reschedule-isolated-20270102' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Read-only five scheduled IDs, no writes
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 - <<'PY'
+          import os,json,hashlib
+          from zoneinfo import ZoneInfo
+          from datetime import datetime
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.functions.messages import GetScheduledHistoryRequest
+          from rich_text import read_cell,entity_specs,canonical
+          from publisher_safety import parse_schedule
+          from inline_buttons import markup_matches,style_name,button_style
+          TZ=ZoneInfo('Europe/Berlin')
+          book=gspread.authorize(Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo')
+          EXACT={'nalogi_de':{15:519,17:521},'saldo_de':{13:540,17:544,18:546}}
+          def u16(s): return len(s.encode('utf-16-le'))//2
+          def canon_entities(m):
+              kinds={'MessageEntityBold':'bold','MessageEntityItalic':'italic','MessageEntityUnderline':'underline','MessageEntityStrike':'strike','MessageEntityTextUrl':'link'}
+              return canonical([(kinds[type(e).__name__],e.offset,e.length,getattr(e,'url','')) for e in m.entities or [] if type(e).__name__ in kinds])
+          def hashbytes(b):return hashlib.sha256(b).hexdigest()
+          labels=['@Налоги_de','@Бухгалтерия_de','@Теперь я живу в Берлине','Берлин на ладони','www.myBERLIN.online','Календарь мероприятий']
+          with TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH']) as cli:
+              for route,sid in [('nalogi_de',840003),('saldo_de',840004)]:
+                  sheet=book.get_worksheet_by_id(sid); q=cli(GetScheduledHistoryRequest(peer=cli.get_entity(route),hash=0)).messages
+                  rows=sheet.get_all_values()
+                  for n,r in enumerate(rows[1:],2):
+                      r=(r+['']*14)[:14]
+                      if not r[0].isdigit() or int(r[0]) not in EXACT[route]:continue
+                      mid=EXACT[route][int(r[0])]
+                      assert r[5]=='Запланировано' and r[6]==str(mid)
+                      m=[m for m in q if m.id==mid]
+                      assert len(m)==1
+                      m=m[0]; assert m.photo and m.date==parse_schedule(r[1],r[2],TZ)
+                      entities=canon_entities(m); expected=canonical(entity_specs(read_cell(sheet,n),r[3]))
+                      markup=[b for row in (getattr(m.reply_markup,'rows',None) or []) for b in row.buttons]
+                      footer=[]
+                      for label in labels:
+                          p=m.message.rfind(label)
+                          if p<0:footer.append((label,None));continue
+                          l=u16(m.message[:p]);end=l+u16(label)
+                          hits=[e.url for e in m.entities or [] if type(e).__name__=='MessageEntityTextUrl' and e.offset<=l and e.offset+e.length>=end]
+                          footer.append((label,hits))
+                      photo=cli.download_media(m,bytes);assert photo
+                      print('AUDIT',route,r[0],mid,m.date.isoformat(),'photo_id',m.photo.id,'photo_sha',hashbytes(photo),'caption_sha',hashbytes(m.message.encode()),'length',u16(m.message),'sheet_text_equal',m.message==r[3],'sheet_entities_equal',entities==expected,'entities',len(m.entities or []),'footer',footer,'pairs',markup_matches(m,(tuple(r[10:12]),tuple(r[12:14]))),'styles',[style_name(b) for b in markup],'expected',[button_style(r[11]),button_style(r[13])],flush=True)
+          PY
