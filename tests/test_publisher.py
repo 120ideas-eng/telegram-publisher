@@ -145,6 +145,9 @@ class MessageEntityBlockquote(Entity):
         super().__init__(offset, length)
         self.collapsed = collapsed
 sys.modules["telethon.tl.types"].MessageEntityBlockquote = MessageEntityBlockquote
+class MessageEntitySpoiler(Entity):
+    pass
+sys.modules["telethon.tl.types"].MessageEntitySpoiler = MessageEntitySpoiler
 ns.update(read_cell=lambda sheet, row: {}, entity_specs=lambda cell, text: [])
 exec(compile(ast.Module(body=funcs, type_ignores=[]), "<publisher formatting>", "exec"), ns)
 quiz = "🎯 Вопрос\n\nНажми, чтобы раскрыть ответ\n✅ Ответ\n\n📊 @Налоги_de\nПодпись"
@@ -161,3 +164,16 @@ except ValueError:
 else:
     raise AssertionError("Malformed quiz should fail closed")
 print("✓ Expandable quote: UTF-16, answer-only bounds, collapsed flag verification")
+
+# Colon marker: title and footer stay readable, everything in the answer is hidden.
+spoiler_quiz = "🎯 Вопрос\n\nНажми, чтобы раскрыть ответ:\n✅ Ответ\nОбъяснение\n§ 32b EStG\n\n🧮 @Налоги_de\nПодпись"
+spoiler = ns["entities_for"](None, 2, spoiler_quiz)
+assert len(spoiler) == 1 and isinstance(spoiler[0], MessageEntitySpoiler)
+assert spoiler[0].offset == len("🎯 Вопрос\n\nНажми, чтобы раскрыть ответ:\n".encode("utf-16-le")) // 2
+assert spoiler[0].length == len("✅ Ответ\nОбъяснение\n§ 32b EStG".encode("utf-16-le")) // 2
+assert ns["formatting_matches"](types.SimpleNamespace(entities=spoiler), spoiler)
+assert not ns["formatting_matches"](types.SimpleNamespace(entities=[]), spoiler)
+assert not ns["formatting_matches"](types.SimpleNamespace(entities=[MessageEntityBlockquote(spoiler[0].offset, spoiler[0].length, collapsed=True)]), spoiler)
+from inline_buttons import uses_spoiler
+assert uses_spoiler(spoiler) and not uses_spoiler(ent)
+print("✓ Spoiler: hidden answer, visible marker and footer, UTF-16, distinct verification")
