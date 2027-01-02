@@ -91,6 +91,8 @@ class Sheet(base.Worksheet):
     def update_note(self,cell,note):
         assert cell=="F2";self.note=note
     def fetch_sheet_metadata(self,params):
+        if params.get("ranges","").endswith("F2"):
+            assert params.get("fields")=="sheets(properties(sheetId),data(rowData(values(note))))"
         values={"note":self.note} if params.get("ranges","").endswith("F2") else copy.deepcopy(CELL)
         return {"sheets":[{"properties":{"sheetId":self.id},"data":[{"rowData":[{"values":[values]}]}]}]}
     def batch_update(self,payload):
