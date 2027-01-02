@@ -34,6 +34,23 @@ def entities_for(sheet, number, text):
             result.append(MessageEntityTextUrl(offset, length, url))
         else:
             result.append(types[kind](offset, length))
+    # The approved quiz template keeps the prompt outside and its answer inside
+    # a real expandable Telegram quote. Sheet run offsets are UTF-16.
+    marker = "Нажми, чтобы раскрыть ответ"
+    if marker in text:
+        import re
+        from telethon.tl.types import MessageEntityBlockquote
+        if text.count(marker) != 1:
+            raise ValueError("Ambiguous quiz answer marker")
+        start = text.index(marker)
+        footer = re.search(r"\n{2,}(?:📊|🧮) @Налоги_de\b", text[start:])
+        if footer is None or not text[start:start + footer.start()].strip():
+            raise ValueError("Quiz answer has no separate signature")
+        end = start + footer.start()
+        offset = len(text[:start].encode("utf-16-le")) // 2
+        length = len(text[start:end].encode("utf-16-le")) // 2
+        result.append(MessageEntityBlockquote(offset=offset, length=length, collapsed=True))
+        result.sort(key=lambda entity: (entity.offset, -entity.length))
     return result
 
 
@@ -45,10 +62,14 @@ def entity_signature(entities):
         MessageEntityStrike: "strike",
         MessageEntityTextUrl: "link",
     }
-    return canonical([
-        (kinds[type(item)], item.offset, item.length, getattr(item, "url", ""))
-        for item in (entities or []) if type(item) in kinds
-    ])
+    specs = []
+    for item in entities or []:
+        kind = kinds.get(type(item))
+        if type(item).__name__ == "MessageEntityBlockquote":
+            kind = "collapsed_quote" if getattr(item, "collapsed", False) else "quote"
+        if kind:
+            specs.append((kind, item.offset, item.length, getattr(item, "url", "")))
+    return canonical(specs)
 
 
 def formatting_matches(message, desired):
@@ -266,6 +287,18 @@ try:
             process_action(telegram, sheet, number, row, ROUTES[sheet_id], tz,
                            entities_for, entity_signature, formatting_matches,
                            find_photo_by_url, sheet_id != 0, max_caption=max_caption)
+
+    # Explicit replacement may have confirmed removal and prepared a new send.
+    # Reload only when such an action was requested. Ordinary action regression
+    # behavior stays unchanged; every subsequent mutation still checks the row.
+    if any(action_value(row) == "Заменить" for row in rows):
+        rows = sheet.get_all_records(numericise_ignore=["all"])
+        ids = [str(row["ID"]) for row in rows if row["ID"]]
+        assert len(ids) == len(set(ids)), "Duplicate row IDs after replacement"
+        scheduled_ids = [str(r["Telegram ID"]) for r in rows if r.get("Telegram ID") and r.get("Статус") == "Запланировано"]
+        duplicate_scheduled_ids = {tid for tid in scheduled_ids if scheduled_ids.count(tid) > 1}
+        claimed_ids = {str(r["Telegram ID"]): str(r["ID"]) for r in rows
+                       if r.get("Telegram ID") and r.get("Статус") == "Запланировано"}
 
     # Reuse a single queue snapshot for already-scheduled read-only rows.
     # Mutations refresh it and fresh sends below always re-read Telegram.
