@@ -36,13 +36,18 @@ class Worksheet(base.Worksheet):
         if isinstance(payload, list):
             for change in payload:
                 col = ord(change['range'][0]) - ord('A')
-                self.row[col] = change['values'][0][0]
+                vals = change['values'][0]
+                self.row[col:col+len(vals)] = vals
             self.writes.append('action')
         else:
             self.sort = payload['requests'][1]['sortRange']['range']
             self.writes.append('sort')
 
 class Client(base.Client):
+    def send_message(self, *args, **kwargs):
+        msg = super().send_message(*args, **kwargs)
+        msg.id = 99
+        return msg
     def upload_file(self, photo):
         assert photo.read() == b'image'
         return 'uploaded'
@@ -91,7 +96,8 @@ def run(action, *, status='Запланировано', target='01.01.2099', tel
     with contextlib.redirect_stdout(log):
         runpy.run_path('publisher.py', run_name='__main__')
     assert st.sheet.sort['endColumnIndex'] == 10
-    assert not st.sent
+    if action != "Заменить":
+        assert not st.sent
     return st, log.getvalue()
 
 st, log = run('Обновить')
@@ -115,3 +121,11 @@ assert st.sheet.row[9] == 'Снять' and 'row changed after' in log
 st, log = run('неизвестно')
 assert st.sheet.row[9] == 'неизвестно' and not st.edits and not st.deletes
 print('✓ Explicit update/remove, exact photo verification, preserved IDs, failed/missing/changed actions, whole A:J sort and no sends')
+st, log = run("Заменить")
+assert st.deletes == 1 and not st.edits and len(st.sent) == 1
+assert [m.id for m in st.queue] == [55, 99]
+assert st.sheet.row[5:7] == ["Запланировано", "99"] and st.sheet.row[9] == ""
+for kwargs in ({"absent":True}, {"near":True}, {"fail_delete":True}, {"sent_on_delete":True}):
+    st, log = run("Заменить", **kwargs)
+    assert not st.sent and st.sheet.row[9] == "Заменить"
+print("✓ Replacement deletes only scheduled ID, verifies deletion, sends once, stores new ID; failed proofs never send")
