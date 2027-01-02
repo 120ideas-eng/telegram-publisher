@@ -32,13 +32,13 @@ jobs:
         run: python3 -m pip install -r requirements.txt
       - name: Test formatting and routing safeguards
         run: |
-          python3 tests/test_rich_text.py
-          python3 tests/test_publisher.py
-          python3 tests/test_explicit_actions.py
-          python3 tests/test_recovery.py
-          python3 tests/test_rate_limit.py
-          python3 tests/test_inline_buttons.py
-          python3 tests/test_rich_details.py
+          env -u GITHUB_ACTIONS python3 tests/test_rich_text.py
+          env -u GITHUB_ACTIONS python3 tests/test_publisher.py
+          env -u GITHUB_ACTIONS python3 tests/test_explicit_actions.py
+          env -u GITHUB_ACTIONS python3 tests/test_recovery.py
+          env -u GITHUB_ACTIONS python3 tests/test_rate_limit.py
+          env -u GITHUB_ACTIONS python3 tests/test_inline_buttons.py
+          env -u GITHUB_ACTIONS python3 tests/test_rich_details.py
       - name: Check real posts without changing data
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
