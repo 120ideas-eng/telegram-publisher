@@ -5,7 +5,7 @@ from explicit_actions import action_value, row_matches, process_action
 from publisher_safety import caption_length, caption_limit, exact_matches, published_matches, diagnostic, flood_seconds, parse_schedule
 from rich_details import (details_scope, details_old_id, validate_details_target, details_payload_for,
                           details_bot_id, same_details_content, details_matches,
-                          published_details_matches)
+                          published_details_matches, exclusive_details_run, scoped_details_row)
 from telethon.tl.types import (
     MessageEntityBold, MessageEntityItalic, MessageEntityUnderline,
     MessageEntityStrike, MessageEntityTextUrl,
@@ -133,10 +133,15 @@ client = gspread.authorize(credentials, http_client=LimitedHTTPClient)
 sheet_id = int(os.environ.get("PUBLISHER_SHEET_ID", "0"))
 if sheet_id not in ROUTES:
     raise SystemExit("Unknown worksheet ID")
-sheet = client.open_by_key(
-    "1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo"
-).get_worksheet_by_id(sheet_id)
+book = client.open_by_key("1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo")
+exclusive = exclusive_details_run(book)
+if exclusive and sheet_id != 840003:
+    print(f"RICH EXCLUSIVE: skipped worksheet {sheet_id} (no mutations)")
+    raise SystemExit(0)
+sheet = book.get_worksheet_by_id(sheet_id)
 print(f"WORKSHEET: {sheet.title}")
+if exclusive:
+    print("RICH EXCLUSIVE: only approved tax IDs 42–44; no other row or sorting mutations")
 
 rows = sheet.get_all_records(numericise_ignore=["all"])
 expected_channel = ROUTES[sheet_id].lower()
@@ -181,6 +186,8 @@ next_id = max(
 ) + 1
 
 for number, row in enumerate(rows, start=2):
+    if not scoped_details_row(exclusive,sheet_id,row):
+        continue
     if action_value(row):
         continue
     needs_preparation = str(row.get("Текст", "") or "").strip() and (not row["ID"] or (not row["Статус"] and not row["Telegram ID"]))
@@ -332,6 +339,11 @@ try:
     # Explicit actions are handled before regular reconciliation. A pending action
     # must never fall through to the ordinary sending/reconciliation path.
     for number, row in enumerate(rows, start=2):
+        if not scoped_details_row(exclusive,sheet_id,row):
+            continue
+        if exclusive and action_value(row) not in ("","Заменить"):
+            print(f'RICH EXCLUSIVE: blocked non-replacement action for ID {row["ID"]}')
+            continue
         if action_value(row):
             raw_id = str(row.get("Telegram ID", "") or "")
             if raw_id.isdecimal() and sum(
@@ -364,6 +376,8 @@ try:
     scheduled_queue = None
     # Сверяем уже запланированные сообщения с таблицей.
     for number, row in enumerate(rows, start=2):
+        if not scoped_details_row(exclusive,sheet_id,row):
+            continue
         if action_value(row) or row["Статус"] != "Запланировано" or not row["Telegram ID"]:
             continue
 
@@ -541,6 +555,8 @@ try:
     # legacy row again. Normal «Готов» rows may send only after duplicate checks.
     ordered = sorted(enumerate(rows, 2), key=lambda item: item[1].get("Статус") != "Отправляется")
     for number, row in ordered:
+        if not scoped_details_row(exclusive,sheet_id,row):
+            continue
         if action_value(row) or row["Статус"] not in ("Готов", "Отправляется"):
             continue
         if details_scope(sheet_id,row):
@@ -708,7 +724,7 @@ finally:
 values = sheet.get_all_values()
 data = values[1:]
 
-if data:
+if data and not exclusive:
     if any(len(row) > 7 and row[7] for row in data):
         print("REVIEW: sorting skipped - column H is not empty")
     else:
