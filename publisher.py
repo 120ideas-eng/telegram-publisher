@@ -3,6 +3,9 @@ from inline_buttons import button_config, bot_settings, has_config, has_markup, 
 from rich_text import entity_specs, read_cell, canonical
 from explicit_actions import action_value, row_matches, process_action
 from publisher_safety import caption_length, caption_limit, exact_matches, published_matches, diagnostic, flood_seconds, parse_schedule
+from rich_details import (details_scope, details_old_id, validate_details_target, details_payload_for,
+                          details_bot_id, same_details_content, details_matches,
+                          published_details_matches)
 from telethon.tl.types import (
     MessageEntityBold, MessageEntityItalic, MessageEntityUnderline,
     MessageEntityStrike, MessageEntityTextUrl,
@@ -296,6 +299,36 @@ try:
         matches = published_matches(telegram, channel, when, text, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
         return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs) and spoiler_attribution_matches(m,desired)]
 
+    def validate_details_row(number,row):
+        target=parse_schedule(row["Дата"],row["Время"],tz)
+        validate_details_target(row,target)
+        if button_config(row):
+            raise ValueError("Approved Details quiz must have no buttons")
+        link=str(row.get("Ссылка на картинку","") or "").strip()
+        if not link:
+            raise ValueError("Details cover link missing")
+        return target,details_payload_for(sheet,number,row),link
+
+    def reconcile_details_scheduled(channel,number,row,queue):
+        target,payload,_=validate_details_row(number,row)
+        bot_id=details_bot_id(telegram,bot_settings)
+        if target<=datetime.now(tz):
+            if any(str(m.id)==str(row["Telegram ID"]) for m in queue):
+                return fail_row(number,row,"Details всё ещё в отложке")
+            matches=published_details_matches(telegram,channel,payload,target,bot_id)
+            if len(matches)==1:
+                if finish_row(number,row,"Опубликовано"):
+                    print(f'RICH PUBLISHED: ID {row["ID"]}, published ID {matches[0].id}, scheduled ID {row["Telegram ID"]}')
+            else:
+                fail_row(number,row,"Публикация Details не подтверждена; исходный Telegram ID сохранён")
+            return
+        exact=[m for m in queue if str(m.id)==str(row["Telegram ID"])]
+        matches=details_matches(queue,payload,target,bot_id)
+        if len(exact)==1 and len(matches)==1 and matches[0].id==exact[0].id:
+            print(f'RICH QUEUE VERIFIED: ID {row["ID"]}, Telegram ID {exact[0].id}')
+        else:
+            fail_row(number,row,"Details-пост отличается или отсутствует; автоматическая правка запрещена")
+
     # Explicit actions are handled before regular reconciliation. A pending action
     # must never fall through to the ordinary sending/reconciliation path.
     for number, row in enumerate(rows, start=2):
@@ -344,6 +377,9 @@ try:
             if scheduled_queue is None:
                 scheduled_queue = telegram(GetScheduledHistoryRequest(peer=channel, hash=0)).messages
             queue = scheduled_queue
+            if details_scope(sheet_id,row):
+                reconcile_details_scheduled(channel,number,row,queue)
+                continue
             if target <= datetime.now(tz):
                 # Сначала убеждаемся, что сообщения уже нет в отложке.
 
@@ -506,6 +542,9 @@ try:
     ordered = sorted(enumerate(rows, 2), key=lambda item: item[1].get("Статус") != "Отправляется")
     for number, row in ordered:
         if action_value(row) or row["Статус"] not in ("Готов", "Отправляется"):
+            continue
+        if details_scope(sheet_id,row):
+            fail_row(number,row,"Details требует явного действия Заменить; обычная отправка запрещена")
             continue
         interrupted = row["Статус"] == "Отправляется"
         sending_row = None
