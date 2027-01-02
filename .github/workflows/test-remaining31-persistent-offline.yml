@@ -1,0 +1,18 @@
+name: Offline synthetic check remaining ordinary corrections
+on:
+  push:
+    branches: [date-only-reschedule-isolated-20270102]
+    paths: ['.github/workflows/test-remaining31-persistent-offline.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Static compile and mock-only tests, no credentials or Telegram connection
+        run: |
+          python3 -m py_compile fix_remaining31_persistent_after_wait.py
+          PYTHONPATH=. python3 tests/test_remaining31_persistent.py
