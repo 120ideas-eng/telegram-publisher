@@ -1,0 +1,84 @@
+name: Read-only actual 33 ordinary scheduled posts
+on:
+  push:
+    branches: [date-only-reschedule-isolated-20270102]
+    paths: ['.github/workflows/readonly-audit-jan11-31-ordinary.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/date-only-reschedule-isolated-20270102' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Read-only exact ordinary IDs and safe public link inventory
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 - <<'PY'
+          import os,json,re,hashlib
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from urllib.parse import urlsplit
+          from xml.etree import ElementTree
+          import requests,gspread
+          from google.oauth2.service_account import Credentials
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.functions.messages import GetScheduledHistoryRequest
+          from rich_text import read_cell,entity_specs,canonical
+          from publisher_safety import parse_schedule
+          from inline_buttons import markup_matches,style_name,button_style
+          PLAN=[{"route":"nalogi_de","id":7,"tg":550,"old_date":"11.1.2027","old_time":"5:20:00","J":"","target":"","target_time":"","pairs":[["Как хранить справки о зарплате","https://myberlin.online/geld/strukturierung-dokumente"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/423"]]},{"route":"nalogi_de","id":25,"tg":551,"old_date":"13.1.2027","old_time":"5:20:00","J":"","target":"","target_time":"","pairs":[["О налогах и бухгалтерии","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/425"]]},{"route":"nalogi_de","id":11,"tg":552,"old_date":"15.01.2027","old_time":"05:20:00","J":"","target":"","target_time":"","pairs":[["Финансы и налоги в Германии","https://myberlin.online/geld"],["Канал о бухгалтерии","https://t.me/saldo_de/427"]]},{"route":"nalogi_de","id":26,"tg":532,"old_date":"18.01.2027","old_time":"05:20:00","J":"","target":"2027-01-19","target_time":"05:20","pairs":[["Правила для владельцев собак","https://myberlin.online/pets/pravila-dlya-vladeltsev-sobak-germany"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/430"]]},{"route":"nalogi_de","id":27,"tg":553,"old_date":"19.01.2027","old_time":"05:20:00","J":"","target":"2027-01-21","target_time":"05:20","pairs":[["Какие расходы уменьшают налог","https://myberlin.online/geld/nalogi-v-germanii-chto-mozhno-spisat"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/431"]]},{"route":"nalogi_de","id":28,"tg":534,"old_date":"20.01.2027","old_time":"05:20:00","J":"","target":"2027-01-25","target_time":"05:20","pairs":[["Уход за питомцами в Германии","https://myberlin.online/pets"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/432"]]},{"route":"nalogi_de","id":29,"tg":535,"old_date":"21.01.2027","old_time":"05:20:00","J":"","target":"2027-01-27","target_time":"05:20","pairs":[["Налоги и страховки для питомцев","https://myberlin.online/pets"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/433"]]},{"route":"nalogi_de","id":30,"tg":545,"old_date":"22.01.2027","old_time":"05:20:00","J":"","target":"2027-01-29","target_time":"05:20","pairs":[["Учёт расходов для ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/434"]]},{"route":"nalogi_de","id":31,"tg":536,"old_date":"23.01.2027","old_time":"05:20:00","J":"","target":"2027-02-01","target_time":"05:10","pairs":[["О содержании собак в Германии","https://myberlin.online/pets/pravila-dlya-vladeltsev-sobak-germany"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/435"]]},{"route":"nalogi_de","id":32,"tg":537,"old_date":"24.01.2027","old_time":"05:20:00","J":"","target":"2027-02-03","target_time":"05:10","pairs":[["Правила для владельцев собак","https://myberlin.online/pets/pravila-dlya-vladeltsev-sobak-germany"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/436"]]},{"route":"nalogi_de","id":35,"tg":538,"old_date":"25.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-01","target_time":"05:10","pairs":[["Что можно списать с налогов","https://myberlin.online/geld/nalogi-v-germanii-chto-mozhno-spisat"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/437"]]},{"route":"nalogi_de","id":36,"tg":539,"old_date":"26.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-04-05","target_time":"05:10","pairs":[["Шесть налоговых классов","https://myberlin.online/geld/podatkovi-klasy-v-nimechchini"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/438"]]},{"route":"nalogi_de","id":37,"tg":540,"old_date":"27.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-02-17","target_time":"05:10","pairs":[["Финансы и страхование в Германии","https://myberlin.online/geld"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/439"]]},{"route":"nalogi_de","id":38,"tg":541,"old_date":"28.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-04-12","target_time":"05:10","pairs":[["Финансы и налоги в Германии","https://myberlin.online/geld"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/440"]]},{"route":"nalogi_de","id":39,"tg":542,"old_date":"29.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-22","target_time":"05:10","pairs":[["Какие пособия доступны","https://myberlin.online/geld/sozialrecht"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/441"]]},{"route":"nalogi_de","id":40,"tg":543,"old_date":"30.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-04-19","target_time":"05:10","pairs":[["Какие пособия доступны семьям","https://myberlin.online/geld/sozialrecht"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/442"]]},{"route":"nalogi_de","id":41,"tg":544,"old_date":"31.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-02-21","target_time":"05:10","pairs":[["Какие пособия доступны семьям","https://myberlin.online/geld/sozialrecht"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/443"]]},{"route":"nalogi_de","id":13,"tg":517,"old_date":"01.02.2027","old_time":"05:10:00","J":"","target":"2027-02-28","target_time":"05:10","pairs":[["Как снизить налоги","https://myberlin.online/geld/nalogi-v-germanii-chto-mozhno-spisat"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/415"]]},{"route":"nalogi_de","id":12,"tg":516,"old_date":"03.02.2027","old_time":"05:10:00","J":"","target":"2027-03-29","target_time":"05:10","pairs":[["Какие расходы уменьшают налог","https://myberlin.online/geld/nalogi-v-germanii-chto-mozhno-spisat"],["Полистать канал о бухгалтерии","https://t.me/saldo_de/413"]]},{"route":"saldo_de","id":22,"tg":576,"old_date":"12.1.2027","old_time":"5:20:00","J":"","target":"","target_time":"","pairs":[["Способы оплаты заказов","https://myberlin.online/selbstndigkeit/ecommerce-zahlen-deutschland"],["Полистать канал о налогах","https://t.me/nalogi_de/420"]]},{"route":"saldo_de","id":24,"tg":577,"old_date":"14.1.2027","old_time":"5:20:00","J":"","target":"","target_time":"","pairs":[["Учёт и отчётность НКО","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Канал о налогах","https://t.me/nalogi_de/422"]]},{"route":"saldo_de","id":27,"tg":555,"old_date":"17.01.2027","old_time":"05:20:00","J":"","target":"2027-02-27","target_time":"05:10","pairs":[["Учёт доходов ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/425"]]},{"route":"saldo_de","id":28,"tg":556,"old_date":"18.01.2027","old_time":"05:20:00","J":"","target":"","target_time":"","pairs":[["Бухгалтерский учёт","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/426"]]},{"route":"saldo_de","id":30,"tg":578,"old_date":"20.01.2027","old_time":"05:20:00","J":"","target":"","target_time":"","pairs":[["Как вести бухгалтерский учёт","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/428"]]},{"route":"saldo_de","id":32,"tg":560,"old_date":"22.01.2027","old_time":"05:20:00","J":"","target":"","target_time":"","pairs":[["Отчётность HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/nalogi_de/430"]]},{"route":"saldo_de","id":34,"tg":562,"old_date":"24.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-06","target_time":"05:10","pairs":[["Что такое EÜR?","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/432"]]},{"route":"saldo_de","id":35,"tg":563,"old_date":"25.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-23","target_time":"05:10","pairs":[["Как организовать архив","https://myberlin.online/geld/strukturierung-dokumente"],["Полистать канал о налогах","https://t.me/nalogi_de/433"]]},{"route":"saldo_de","id":36,"tg":564,"old_date":"26.01.2027","old_time":"05:20:00","J":"Обновить","target":"","target_time":"","pairs":[["Как хранить документы","https://myberlin.online/geld/strukturierung-dokumente"],["Полистать канал о налогах","https://t.me/nalogi_de/434"]]},{"route":"saldo_de","id":37,"tg":565,"old_date":"27.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-30","target_time":"05:10","pairs":[["Ведение учёта для ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/435"]]},{"route":"saldo_de","id":38,"tg":566,"old_date":"28.01.2027","old_time":"05:20:00","J":"Обновить","target":"","target_time":"","pairs":[["Финансы HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/nalogi_de/436"]]},{"route":"saldo_de","id":39,"tg":567,"old_date":"29.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-04-06","target_time":"05:10","pairs":[["Как вести учёт ИП","https://myberlin.online/selbstndigkeit/buchfuhrung"],["Полистать канал о налогах","https://t.me/nalogi_de/437"]]},{"route":"saldo_de","id":40,"tg":568,"old_date":"30.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-18","target_time":"05:10","pairs":[["Отчётность HORIZONT","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/nalogi_de/438"]]},{"route":"saldo_de","id":41,"tg":569,"old_date":"31.01.2027","old_time":"05:20:00","J":"Обновить","target":"2027-03-13","target_time":"05:10","pairs":[["Как HORIZONT ведёт отчёты","https://myberlin.online/uber_uns/transparenz"],["Полистать канал о налогах","https://t.me/nalogi_de/439"]]}]
+          TZ=ZoneInfo('Europe/Berlin')
+          book=gspread.authorize(Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']),scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])).open_by_key('1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo')
+          def footer(s):
+              m=re.search(r'(?m)^\S+ @Налоги_de\s*$',s)
+              return (s[:m.start()].rstrip(),s[m.start():]) if m else (s,None)
+          def specs(m):
+              kinds={'MessageEntityBold':'bold','MessageEntityItalic':'italic','MessageEntityUnderline':'underline','MessageEntityStrike':'strike','MessageEntityTextUrl':'link'}
+              return canonical([(kinds[type(e).__name__],e.offset,e.length,getattr(e,'url','')) for e in m.entities or [] if type(e).__name__ in kinds])
+          def hashbytes(b):return hashlib.sha256(b).hexdigest()
+          def t(s):return len(s.encode('utf-16-le'))//2
+          with TelegramClient(StringSession(os.environ['TELEGRAM_SESSION']),int(os.environ['TELEGRAM_API_ID']),os.environ['TELEGRAM_API_HASH']) as cli:
+              for route,sid in [('nalogi_de',840003),('saldo_de',840004)]:
+                  sheet=book.get_worksheet_by_id(sid); q=list(cli(GetScheduledHistoryRequest(peer=cli.get_entity(route),hash=0)).messages)
+                  rows=sheet.get_all_values()
+                  pp=[x for x in PLAN if x['route']==route]; mids={p['tg'] for p in pp}
+                  for p in pp:
+                      hits=[(i,r) for i,r in enumerate(rows[1:],2) if r and r[0]==str(p['id'])]
+                      assert len(hits)==1
+                      n,row=hits[0];row=(row+['']*14)[:14]
+                      assert row[6]==str(p['tg']) and row[5]=='Запланировано' and row[9]==p['J']
+                      a=[m for m in q if m.id==p['tg']];assert len(a)==1
+                      m=a[0];old=parse_schedule(row[1],row[2],TZ)
+                      assert m.date==old and m.photo and not m.grouped_id
+                      target=old if not p['target'] else datetime.fromisoformat(p['target']+'T'+p['target_time']).replace(tzinfo=TZ)
+                      conflict=[x.id for x in q if x.id!=m.id and x.date==target]
+                      assert set(conflict)<=mids
+                      expected=canonical(entity_specs(read_cell(sheet,n),row[3]))
+                      photo=cli.download_media(m,bytes);assert photo
+                      body1,foot1=footer(m.message);body2,foot2=footer(row[3])
+                      print('AUDIT',json.dumps({'route':route,'row_id':p['id'],'tg':m.id,'date':old.isoformat(),'target':target.isoformat(),'conflicts':conflict,'photo_sha':hashbytes(photo),'caption_sha':hashbytes(m.message.encode()),'text_eq':m.message==row[3],'body_eq':body1==body2,'footer_eq':foot1==foot2,'has_footer':bool(foot1 and foot2),'entities_eq':specs(m)==expected,'old_len':t(m.message),'new_len':t(row[3]),'pairs_eq':markup_matches(m,tuple(tuple(x) for x in p['pairs'])),'styles':[style_name(b) for r in (getattr(m.reply_markup,'rows',None) or []) for b in r.buttons]},ensure_ascii=False),flush=True)
+              for route in ['nalogi_de','saldo_de','myberlin_online']:
+                  c=cli.get_entity(route); assert c.username.lower()==route
+                  ids=[m.id for m in cli.iter_messages(c,limit=75) if getattr(m,'post',False)]
+                  print('PUBLISHED',route,json.dumps(ids),flush=True)
+          # Website public article inventory; no content writes, no external callbacks.
+          try:
+              r=requests.get('https://myberlin.online/sitemap.xml',timeout=15);r.raise_for_status()
+              root=ElementTree.fromstring(r.content)
+              urls=[e.text for e in root.iter() if e.tag.endswith('loc') and e.text and urlsplit(e.text).hostname=='myberlin.online']
+              prefixes=('geld/','selbstndigkeit/','berlin-life/','pets/','arbeit/','food/','transport/','verkehr/','education/','medicine/','wohnung/','oh-deutsch/')
+              selected=[u for u in urls if any(urlsplit(u).path.lstrip('/').startswith(p) for p in prefixes) and not urlsplit(u).query]
+              print('PUBLIC SITE CANDIDATES',json.dumps(selected,ensure_ascii=False),flush=True)
+          except Exception as exc:print('SITE INVENTORY UNAVAILABLE',type(exc).__name__,flush=True)
+          PY
