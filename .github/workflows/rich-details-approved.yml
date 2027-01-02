@@ -52,8 +52,8 @@ jobs:
           rows=read()
           for key,r in rows.items():
               print("EXACT BEFORE",key,vals(r))
-          if not all(vals(rows[k]) == ("03.01.2027",t,"Снято",old,"Заменить") for k,(t,old) in expected.items()):
-              print("NO-OP: live targets have changed since user-approved preflight; no Telegram action.")
+          if not all(vals(rows[k]) == ("03.01.2027",t,"Отправляется",old,"Заменить") for k,(t,old) in expected.items()):
+              print("NO-OP: pending-state recovery preflight not exact; no Telegram action.")
               sys.exit(0)
           if not exclusive_details_run(book):
               raise RuntimeError("Rich exclusive guard did not activate; no execution.")
