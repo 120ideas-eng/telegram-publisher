@@ -130,6 +130,113 @@ def verify_rich(rich,payload,photo_id=None):
     if italics!=Counter(payload.italics): return False
     return True
 
+
+# The activation scope is intentionally frozen: only the three already approved
+# 03 January tax quizzes and only their verified removed spoiler IDs.
+DETAILS_ROWS = {"42":("557",20), "43":("558",21), "44":("559",22)}
+
+def details_scope(sheet_id,row):
+    return int(sheet_id)==840003 and str(row.get("ID","")) in DETAILS_ROWS
+
+def details_old_id(row):
+    return DETAILS_ROWS[str(row["ID"])][0]
+
+def validate_details_target(row,target):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    if str(row.get("Канал","")).strip().lstrip("@").lower()!="nalogi_de":
+        raise ValueError("Wrong Details channel")
+    old,minute=DETAILS_ROWS[str(row["ID"])]
+    expected=datetime(2027,1,3,5,minute,tzinfo=ZoneInfo("Europe/Berlin"))
+    if target!=expected:
+        raise ValueError("Details time differs from approved plan")
+    if len(re.findall(r"(?m)^"+re.escape(SUMMARY)+r":\n",str(row.get("Текст",""))))!=1:
+        raise ValueError("Details marker does not match approved row")
+
+def details_payload_for(sheet,number,row):
+    from rich_text import entity_specs,read_cell
+    text=str(row.get("Текст",""))
+    return build_payload(text,entity_specs(read_cell(sheet,number),text))
+
+def details_bot_id(telegram,bot_settings):
+    _,name=bot_settings()
+    bot=telegram.get_entity(name)
+    if not getattr(bot,"bot",False) or (getattr(bot,"username","") or "").lower()!=name:
+        raise RuntimeError("Details bot identity mismatch")
+    return bot.id
+
+def same_details_content(message,payload,text):
+    if norm(getattr(message,"message","") or "")==norm(text):
+        return True
+    rich=getattr(message,"rich_message",None)
+    if rich is not None:
+        blocks=list(getattr(rich,"blocks",[]) or [])
+        for i,b in enumerate(blocks):
+            if type(b).__name__=="PageBlockDetails":
+                # Fail closed even if links, answer, or formatting differ.
+                if _block_text(blocks[:i])==norm(payload.question):
+                    return True
+    return False
+
+def details_matches(messages,payload,target,bot_id,*,scheduled=True,photo_id=None):
+    results=[]
+    for msg in messages:
+        date=getattr(msg,"date",None)
+        if date is None or getattr(msg,"via_bot_id",None)!=bot_id or getattr(msg,"reply_markup",None):
+            continue
+        if scheduled:
+            if date!=target: continue
+        elif not getattr(msg,"from_scheduled",False) or not -5<=(date-target).total_seconds()<=3600:
+            continue
+        if verify_rich(getattr(msg,"rich_message",None),payload,photo_id):
+            results.append(msg)
+    return results
+
+def published_details_matches(telegram,channel,payload,target,bot_id):
+    from datetime import timedelta
+    messages=[]
+    for msg in telegram.iter_messages(channel,offset_date=target+timedelta(seconds=3601),limit=1000):
+        if msg.date<target-timedelta(seconds=5):break
+        messages.append(msg)
+    if len(messages)>=1000:raise RuntimeError("Published Details history interval not exhausted")
+    return details_matches(messages,payload,target,bot_id,scheduled=False)
+
+
+def details_state_digest(payload,link,target):
+    import hashlib
+    return hashlib.sha256((payload.html+"\0"+link+"\0"+target.isoformat()).encode()).hexdigest()
+
+def read_details_state(sheet,number):
+    """The note is action recovery metadata, never a business column."""
+    title=sheet.title.replace("'","''")
+    data=sheet.spreadsheet.fetch_sheet_metadata({
+        "ranges":f"'{title}'!F{number}","includeGridData":True,
+        "fields":"sheets(properties(sheetId),data(rowData(values(note)))"})
+    candidates=[s for s in data.get("sheets",[]) if s.get("properties",{}).get("sheetId")==sheet.id]
+    if len(candidates)!=1:raise RuntimeError("Details action note metadata missing")
+    try:
+        raw=candidates[0]["data"][0]["rowData"][0]["values"][0].get("note","")
+    except (KeyError,IndexError,TypeError):
+        return None
+    match=re.fullmatch(r"RD1\|old=(\d+)\|cover=(-?\d+)\|digest=([a-f0-9]{64})\|new=(\d*)",raw)
+    if not match:return None
+    return (match[1],int(match[2]),match[3],int(match[4]) if match[4] else None)
+
+def write_details_state(sheet,number,old,cover,digest,new=None):
+    raw=f"RD1|old={old}|cover={cover}|digest={digest}|new={new or ''}"
+    sheet.update_note(f"F{number}",raw)
+    if read_details_state(sheet,number)!=(old,cover,digest,new):
+        raise RuntimeError("Details action note not confirmed")
+
+def old_spoiler_matches(message,row,target,bot_id):
+    return (str(getattr(message,"id",""))==details_old_id(row)
+            and getattr(message,"date",None)==target
+            and (getattr(message,"message","") or "")==str(row.get("Текст",""))
+            and getattr(message,"via_bot_id",None)==bot_id
+            and not getattr(message,"reply_markup",None)
+            and getattr(message,"photo",None) is not None
+            and any(type(e).__name__=="MessageEntitySpoiler" for e in (getattr(message,"entities",None) or [])))
+
 async def send_inline_details(user,channel,payload,photo,target,validate,*,bot_settings):
     """Native inline Rich Message. No fallback to caption, spoiler or block quote."""
     import asyncio,os,uuid
@@ -169,7 +276,11 @@ async def send_inline_details(user,channel,payload,photo,target,validate,*,bot_s
             raise RuntimeError("Rich inline content absent or unexpected buttons")
         if not verify_rich(content.rich_message,payload,selected.photo.id):
             raise RuntimeError("Rich inline payload differs; no send")
-        if not validate():raise RuntimeError("Row/format/time changed before rich inline send")
+        import inspect
+        allowed=validate(selected.photo.id)
+        if inspect.isawaitable(allowed):
+            allowed=await allowed
+        if not allowed:raise RuntimeError("Row/format/time changed before rich inline send")
         response=await user(functions.messages.SendInlineBotResultRequest(peer=channel,
             query_id=results.query_id,id=selected.id,random_id=int.from_bytes(os.urandom(8),"little",signed=True),
             schedule_date=target))
