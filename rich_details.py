@@ -138,6 +138,40 @@ DETAILS_ROWS = {"42":("557",20), "43":("558",21), "44":("559",22)}
 def details_scope(sheet_id,row):
     return int(sheet_id)==840003 and str(row.get("ID","")) in DETAILS_ROWS
 
+
+def exclusive_details_requested(rows):
+    # Even a partially activated set is exclusive. Non-target rows are never
+    # allowed to run in that workflow while a target replacement is pending.
+    return any(details_scope(840003,r) and str(r.get("Действие","") or "").strip()=="Заменить" for r in rows)
+
+def exclusive_details_run(book):
+    """Run-wide lockout for other channels, using GitHub's single local runner.
+    
+    The production workflow already shares one runner/session for seven
+    sequential worksheets. The marker is keyed to the exact run+attempt and
+    contains no user data. Once set, it stays active even if all J values clear.
+    """
+    import os
+    from pathlib import Path
+    if os.environ.get("GITHUB_ACTIONS","").lower()!="true":
+        return False
+    run=os.environ.get("GITHUB_RUN_ID","")
+    attempt=os.environ.get("GITHUB_RUN_ATTEMPT","")
+    root=os.environ.get("RUNNER_TEMP","")
+    if not run.isdecimal() or not attempt.isdecimal() or not root:
+        raise RuntimeError("Cannot establish scoped Publisher run identity")
+    flag=Path(root)/f"publisher-rich-details-{run}-{attempt}.flag"
+    if flag.exists():return True
+    tax=book.get_worksheet_by_id(840003)
+    rows=tax.get_all_records(numericise_ignore=["all"])
+    if exclusive_details_requested(rows):
+        flag.touch(exist_ok=True)
+        return True
+    return False
+
+def scoped_details_row(exclusive,sheet_id,row):
+    return not exclusive or details_scope(sheet_id,row)
+
 def details_old_id(row):
     return DETAILS_ROWS[str(row["ID"])][0]
 
