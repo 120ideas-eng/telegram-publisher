@@ -245,7 +245,7 @@ def read_details_state(sheet,number):
     title=sheet.title.replace("'","''")
     data=sheet.spreadsheet.fetch_sheet_metadata({
         "ranges":f"'{title}'!F{number}","includeGridData":True,
-        "fields":"sheets(properties(sheetId),data(rowData(values(note)))"})
+        "fields":"sheets(properties(sheetId),data(rowData(values(note))))"})
     candidates=[s for s in data.get("sheets",[]) if s.get("properties",{}).get("sheetId")==sheet.id]
     if len(candidates)!=1:raise RuntimeError("Details action note metadata missing")
     try:
