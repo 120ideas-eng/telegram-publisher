@@ -1,0 +1,72 @@
+name: Three approved tax quiz native Details replacements
+on:
+  push:
+    branches: [review/rich-details-live-20270102]
+    paths: ['.github/workflows/rich-details-approved.yml']
+permissions:
+  contents: read
+concurrency:
+  group: telegram-publisher
+  cancel-in-progress: false
+jobs:
+  exact:
+    if: github.ref == 'refs/heads/review/rich-details-live-20270102'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Run existing production regressions
+        run: |
+          for test in tests/test_rich_text.py tests/test_publisher.py tests/test_explicit_actions.py tests/test_recovery.py tests/test_rate_limit.py tests/test_inline_buttons.py tests/test_rich_details.py; do python3 "$test" || exit; done
+      - name: Exact approved tax targets only
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          PHOTO_FOLDER_ID: ${{ secrets.PHOTO_FOLDER_ID }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          PUBLISHER_INLINE_BOT_TOKEN: ${{ secrets.PUBLISHER_INLINE_BOT_TOKEN }}
+          PUBLISHER_INLINE_BOT_USERNAME: myBERLIN_media_bot
+          PYTHONUNBUFFERED: "1"
+          PUBLISHER_SHEET_ID: "840003"
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          import gspread
+          from google.oauth2.service_account import Credentials
+          from rich_details import exclusive_details_run
+          book = gspread.authorize(Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]), scopes=["https://www.googleapis.com/auth/spreadsheets"])).open_by_key("1SlkrTAOucz-LhfPZQ0SvUhQqlikWskIt_LAI7hYHmSo")
+          sheet = book.get_worksheet_by_id(840003)
+          expected = {"42":("05:20:00","557"),"43":("05:21:00","558"),"44":("05:22:00","559")}
+          def read():
+              rows = sheet.get_all_records(numericise_ignore=["all"])
+              result = {}
+              for key in expected:
+                  matches = [r for r in rows if str(r.get("ID","")).strip()==key]
+                  if len(matches)!=1: raise RuntimeError("Missing or duplicate exact ID "+key)
+                  result[key]=matches[0]
+              return result
+          def vals(r):
+              return tuple(str(r.get(k,"") or "").strip() for k in ("Дата","Время","Статус","Telegram ID","Действие"))
+          rows=read()
+          for key,r in rows.items():
+              print("EXACT BEFORE",key,vals(r))
+          if not all(vals(rows[k]) == ("03.01.2027",t,"Снято",old,"Заменить") for k,(t,old) in expected.items()):
+              print("NO-OP: live targets have changed since user-approved preflight; no Telegram action.")
+              sys.exit(0)
+          if not exclusive_details_run(book):
+              raise RuntimeError("Rich exclusive guard did not activate; no execution.")
+          result=subprocess.run([sys.executable,"publisher.py"],check=False)
+          rows=read()
+          for key,r in rows.items():
+              print("EXACT AFTER",key,vals(r))
+          if result.returncode: sys.exit(result.returncode)
+          ids=set()
+          for key,(t,old) in expected.items():
+              date,time,status,new,action=vals(rows[key])
+              if date!="03.01.2027" or time!=t or status!="Запланировано" or action or not new.isdecimal() or new in ("557","558","559") or new in ids:
+                  raise RuntimeError("Target not independently confirmed: "+key)
+              ids.add(new)
+          print("PASS exact three approved Details replacements, new unique IDs", sorted(ids))
+          PY
