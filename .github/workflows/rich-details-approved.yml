@@ -55,6 +55,43 @@ jobs:
           if not all(vals(rows[k]) == ("03.01.2027",t,"Отправляется",old,"Заменить") for k,(t,old) in expected.items()):
               print("NO-OP: pending-state recovery preflight not exact; no Telegram action.")
               sys.exit(0)
+          # Independent read-only native proof, twice, before recovery or any future retry.
+          from zoneinfo import ZoneInfo
+          from rich_details import details_payload_for, details_state_digest, read_details_state, details_matches, same_details_content, details_bot_id
+          from inline_buttons import bot_settings
+          from publisher_safety import parse_schedule
+          from telethon.sync import TelegramClient
+          from telethon.sessions import StringSession
+          from telethon.tl.functions.messages import GetScheduledHistoryRequest
+          tg=TelegramClient(StringSession(os.environ["TELEGRAM_SESSION"]),int(os.environ["TELEGRAM_API_ID"]),os.environ["TELEGRAM_API_HASH"])
+          tg.connect()
+          if not tg.is_user_authorized(): raise RuntimeError("Telegram authorization missing")
+          try:
+              channel=tg.get_entity("nalogi_de")
+              bot=details_bot_id(tg,bot_settings)
+              rows_with_numbers=sheet.get_all_records(numericise_ignore=["all"])
+              published=list(tg.iter_messages(channel,limit=200))
+              details={}
+              for number,r in enumerate(rows_with_numbers,2):
+                  k=str(r.get("ID",""))
+                  if k not in expected: continue
+                  payload=details_payload_for(sheet,number,r)
+                  target=parse_schedule(r["Дата"],r["Время"],ZoneInfo("Europe/Berlin"))
+                  prior=read_details_state(sheet,number)
+                  if not prior or prior[0]!=expected[k][1] or prior[2]!=details_state_digest(payload,r["Ссылка на картинку"],target):
+                      raise RuntimeError("Durable proof changed for "+k)
+                  details[k]=(r,payload,target,prior)
+              assert len(details)==3
+              for round_number in (1,2):
+                  messages=tg(GetScheduledHistoryRequest(peer=channel,hash=0)).messages
+                  for k,(r,payload,target,prior) in details.items():
+                      old_ids=[m.id for m in messages if str(m.id)==prior[0]]
+                      matching=details_matches(messages,payload,target,bot,photo_id=prior[1])
+                      similar=[m.id for m in messages if same_details_content(m,payload,r["Текст"])]
+                      already=[m.id for m in published if same_details_content(m,payload,r["Текст"])]
+                      print("NATIVE QUEUE PROOF",round_number,k,"old",old_ids,"new exact",[m.id for m in matching],"same content",similar,"already published",already)
+          finally:
+              tg.disconnect()
           if not exclusive_details_run(book):
               raise RuntimeError("Rich exclusive guard did not activate; no execution.")
           result=subprocess.run([sys.executable,"publisher.py"],check=False)
