@@ -79,8 +79,15 @@ class Sheet(base.Worksheet):
     id=840003
     title="3. Налоги"
     col_count=14
-    def __init__(self,row,note=""):
-        super().__init__(row);self.note=note
+    def __init__(self,row,note="",other=None):
+        super().__init__(row);self.note=note;self.other=other
+    def get_all_records(self,**kwargs):
+        rows=super().get_all_records(**kwargs)
+        return rows+([copy.deepcopy(dict(zip(base.HEADERS,self.other)))] if self.other else [])
+    def get_all_values(self):
+        return super().get_all_values()+([self.other[:]] if self.other else [])
+    def row_values(self,number):
+        return self.other[:] if number==3 and self.other else super().row_values(number)
     def update_note(self,cell,note):
         assert cell=="F2";self.note=note
     def fetch_sheet_metadata(self,params):
@@ -136,11 +143,11 @@ async def fake_inline(user,channel,payload,photo,target,validate,*,bot_settings)
 explicit_actions.send_inline_details=fake_inline
 
 def entry(status="Запланировано",action="Заменить",tg=str(OLD),queue=None,
-          note="",fail_delete=False,fail_send_after=False,time="05:20:00"):
+          note="",fail_delete=False,fail_send_after=False,time="05:20:00",other=None):
     st=base.State();base.state=st;st.direct=0;st.actions=[];st.fail_delete=fail_delete;st.fail_send_after=fail_send_after
     st.queue=list([old_msg()] if queue is None else queue)
     row=["42","03.01.2027",time,TEXT,"nalogi_de",status,tg,"","https://drive.google.com/file/d/x/view",action]+[""]*4
-    sh=Sheet(row,note);st.sheet=sh
+    sh=Sheet(row,note,other);st.sheet=sh
     sys.modules["gspread"].authorize=lambda credentials,**kw:S(open_by_key=lambda key:sh)
     os.environ["PUBLISHER_SHEET_ID"]="840003"
     os.environ["PUBLISHER_INLINE_BOT_TOKEN"]="fake"
@@ -188,5 +195,49 @@ for kwargs in ({"queue":[]},{"queue":[old_msg(body="other")]},{"time":"05:21:00"
 # Ordinary read-only reconciliation of new Details does not alter it.
 sh,st=entry(action="",tg=str(NEW),queue=[new_msg()])
 assert not st.actions and not st.direct and sh.row[5:7]==["Запланировано",str(NEW)]
+# Explicit exclusive run: unrelated pending action does not enter process_action,
+# no sort across unrelated rows, other channels exit before reading their sheet.
+other=["99","04.01.2027","05:20:00","Другой текст","nalogi_de","Запланировано","123","","https://drive.google.com/file/d/y/view","Обновить","Прочитать","https://myberlin.online","",""]
+before=other[:]
+seen=[]
+orig_action=explicit_actions.process_action
+def observed(telegram,sheet,number,row,*args,**kwargs):
+    seen.append(row["ID"])
+    return orig_action(telegram,sheet,number,row,*args,**kwargs)
+with patch.object(rich_details,"exclusive_details_run",lambda book:True),patch.object(explicit_actions,"process_action",observed):
+    sh,st=entry(other=other)
+assert seen==["42"] and sh.other==before and "sort" not in sh.writes
+with patch.object(rich_details,"exclusive_details_run",lambda book:True):
+    os.environ["PUBLISHER_SHEET_ID"]="840001"
+    sys.modules["gspread"].authorize=lambda credentials,**kw:S(open_by_key=lambda key:S(get_worksheet_by_id=lambda _id:(_ for _ in ()).throw(AssertionError("other worksheet should not be read"))))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            runpy.run_path("publisher.py",run_name="__main__")
+    except SystemExit as exc:assert exc.code==0
+    else:raise AssertionError("non-target worksheet not skipped")
+assert rich_details.scoped_details_row(True,840003,{"ID":"42"})
+assert not rich_details.scoped_details_row(True,840003,{"ID":"99"})
+assert not rich_details.scoped_details_row(True,840004,{"ID":"42"})
+
+# GitHub runner flag persists after J clears for downstream worksheet processes.
+class MemoryFlag:
+    files=set()
+    def __init__(self,path):self.path=str(path)
+    def __truediv__(self,name):return MemoryFlag(self.path+"/"+name)
+    def exists(self):return self.path in self.files
+    def touch(self,**kw):self.files.add(self.path)
+activation_rows=[{"ID":"42","Действие":"Заменить"},{"ID":"99","Действие":"Обновить"}]
+reads=[]
+def read_tax(**kw):
+    reads.append(1)
+    return activation_rows
+book=S(get_worksheet_by_id=lambda i:S(get_all_records=read_tax))
+with patch("pathlib.Path",MemoryFlag),patch.dict(os.environ,{"GITHUB_ACTIONS":"true","GITHUB_RUN_ID":"555","GITHUB_RUN_ATTEMPT":"1","RUNNER_TEMP":"/runner/temp"}):
+    assert rich_details.exclusive_details_run(book)
+    activation_rows[0]["Действие"]=""
+    assert rich_details.exclusive_details_run(book) and len(reads)==1
+    os.environ["GITHUB_RUN_ID"]="556"
+    assert not rich_details.exclusive_details_run(book) and len(reads)==2
 loop.close()
+print("✓ One GitHub run: only approved tax IDs, all unrelated actions and sheet sorting skipped")
 print("✓ Scoped Details: new first, exact native body + photo + bot, old-ID removal, durable recovery, no direct or duplicate send")
