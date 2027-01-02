@@ -1,6 +1,6 @@
 """Explicit, ID-based scheduled-message mutations. Never sends a new message."""
 from datetime import datetime
-from inline_buttons import BUTTON_KEYS, has_config, has_markup, button_config, bot_settings
+from inline_buttons import BUTTON_KEYS, has_config, has_markup, button_config, bot_settings, uses_spoiler
 from publisher_safety import caption_length, flood_seconds, diagnostic, parse_schedule
 
 KEYS = ("ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID",
@@ -101,9 +101,15 @@ def process_action(telegram, sheet, number, row, route, tz, entities_for,
                 return review("replacement requires complete text and valid caption/photo")
             if (target - datetime.now(tz)).total_seconds() <= 120:
                 return review("replacement publication time too close or passed")
-            if pairs:
-                bot_settings()
             desired = entities_for(sheet, number, text)
+            if uses_spoiler(desired) and pairs:
+                return review("spoiler quiz must have no buttons")
+            if pairs or uses_spoiler(desired):
+                _, bot_name = bot_settings()
+                if uses_spoiler(desired):
+                    inline_bot = telegram.get_entity(bot_name)
+                    if not getattr(inline_bot, "bot", False) or (getattr(inline_bot, "username", "") or "").lower() != bot_name:
+                        return review("spoiler inline bot identity mismatch")
             photo = find_photo_by_url(link)
             if photo is None:
                 return review("replacement photo is unavailable")
