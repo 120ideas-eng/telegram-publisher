@@ -80,6 +80,10 @@ class Sheet(base.Worksheet):
 class Client(base.Client):
     @property
     def loop(self): return test_loop
+    def get_entity(self,name):
+        if name == 'production_bot':
+            return S(id=444,bot=True,username=name)
+        return super().get_entity(name)
 test_loop=asyncio.new_event_loop()
 sys.modules['telethon.sync'].TelegramClient=Client
 
@@ -87,16 +91,17 @@ async def fake_inline(user,channel,content,photo,target,entities,pairs,validate,
     assert validate()
     image=S(id=321)
     msg=S(id=61,message=content,date=target,photo=image,media=image,entities=entities,
-          reply_markup=S(rows=[S(buttons=[S(text=a,type=S(url=b))]) for a,b in pairs]))
+          reply_markup=S(rows=[S(buttons=[S(text=a,type=S(url=b))]) for a,b in pairs]) if pairs else None,
+          via_bot_id=444)
     base.state.queue.append(msg)
     base.state.inline_calls += 1
     return msg
 inline_buttons.send_inline_photo=fake_inline
 
-def entry(vals, status='Готов', queue=None, tid='', action=''):
+def entry(vals, status='Готов', queue=None, tid='', action='', content=None):
     st=base.State();base.state=st;st.inline_calls=0
     st.queue=list(queue or [])
-    row=['7','01.01.2099','05:30:00',base.TEXT,'HorizontHilfe',status,tid,'','https://drive.google.com/file/d/x/view',action]+list(vals)
+    row=['7','01.01.2099','05:30:00',base.TEXT if content is None else content,'HorizontHilfe',status,tid,'','https://drive.google.com/file/d/x/view',action]+list(vals)
     sh=Sheet(row)
     sys.modules['gspread'].authorize=lambda credentials,**kw:S(open_by_key=lambda key:sh)
     os.environ['PUBLISHER_INLINE_BOT_TOKEN']='fake'
@@ -123,7 +128,28 @@ sh,st=entry(two,status='Запланировано',queue=[existing],tid='61')
 assert st.inline_calls==0 and not st.sent and existing.message=='unmodified' and sh.row[5:7]==['Запланировано','61']
 sh,st=entry(['','','',''],status='Запланировано',queue=[existing],tid='61')
 assert st.inline_calls==0 and not st.sent and existing.message=='unmodified'
+quiz = '🎯 Вопрос\n\nНажми, чтобы раскрыть ответ:\n✅ Ответ\nОбъяснение\n\n🧮 @Налоги_de\nПодпись'
+original_cell=base.CELL
+try:
+    base.CELL={'formattedValue':quiz,'effectiveFormat':{'textFormat':{}}}
+    sh,st=entry(['','','',''],content=quiz)
+    assert st.inline_calls==1 and not st.sent and sh.row[5:7]==['Запланировано','61']
+    scheduled=st.queue[0]
+    assert scheduled.via_bot_id==444 and scheduled.reply_markup is None
+    assert inline_buttons.uses_spoiler(scheduled.entities)
+    sh,st=entry(['','','',''], status='Отправляется',queue=[scheduled],content=quiz)
+    assert st.inline_calls==0 and not st.sent and sh.row[5:7]==['Запланировано','61']
+    scheduled.via_bot_id=555
+    sh,st=entry(['','','',''],status='Отправляется',queue=[scheduled],content=quiz)
+    assert st.inline_calls==0 and not st.sent and sh.row[5]=='Ошибка'
+    sh,st=entry(['','','',''],status='Запланировано',queue=[scheduled],tid='61',content=quiz)
+    assert st.inline_calls==0 and not st.sent and sh.row[5:7]==['Запланировано','61']
+    sh,st=entry(one,content=quiz)
+    assert st.inline_calls==0 and not st.sent and sh.row[5]=='Ошибка'
+finally:
+    base.CELL=original_cell
 test_loop.close()
+print('✓ Spoiler requires attributed bot, no buttons, never direct fallback')
 print('✓ Button opt-in, invalid input, interrupted recovery, duplicate and scheduled edit safeguards')
 
 if __name__=='__main__': unittest.main()
