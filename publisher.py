@@ -1,5 +1,5 @@
 from photo_drive import find_photo_by_url
-from inline_buttons import button_config, bot_settings, has_config, has_markup, markup_matches, send_inline_photo
+from inline_buttons import button_config, bot_settings, has_config, has_markup, markup_matches, send_inline_photo, uses_spoiler
 from rich_text import entity_specs, read_cell, canonical
 from explicit_actions import action_value, row_matches, process_action
 from publisher_safety import caption_length, caption_limit, exact_matches, published_matches, diagnostic, flood_seconds, parse_schedule
@@ -34,12 +34,12 @@ def entities_for(sheet, number, text):
             result.append(MessageEntityTextUrl(offset, length, url))
         else:
             result.append(types[kind](offset, length))
-    # The approved quiz template keeps the prompt outside and its answer inside
-    # a real expandable Telegram quote. Sheet run offsets are UTF-16.
+    # A trailing colon explicitly requests a spoiler; the legacy no-colon
+    # marker keeps its original collapsed-quote behaviour. Sheet offsets are UTF-16.
     marker = "Нажми, чтобы раскрыть ответ"
     if marker in text:
         import re
-        from telethon.tl.types import MessageEntityBlockquote
+        from telethon.tl.types import MessageEntityBlockquote, MessageEntitySpoiler
         if text.count(marker) != 1:
             raise ValueError("Ambiguous quiz answer marker")
         start = text.index(marker)
@@ -47,9 +47,18 @@ def entities_for(sheet, number, text):
         if footer is None or not text[start:start + footer.start()].strip():
             raise ValueError("Quiz answer has no separate signature")
         end = start + footer.start()
-        offset = len(text[:start].encode("utf-16-le")) // 2
-        length = len(text[start:end].encode("utf-16-le")) // 2
-        result.append(MessageEntityBlockquote(offset=offset, length=length, collapsed=True))
+        spoiler_marker = marker + ":\n"
+        if text.startswith(spoiler_marker, start):
+            answer_start = start + len(spoiler_marker)
+            if answer_start >= end or not text[answer_start:end].strip():
+                raise ValueError("Quiz spoiler has no answer")
+            offset = len(text[:answer_start].encode("utf-16-le")) // 2
+            length = len(text[answer_start:end].encode("utf-16-le")) // 2
+            result.append(MessageEntitySpoiler(offset=offset, length=length))
+        else:
+            offset = len(text[:start].encode("utf-16-le")) // 2
+            length = len(text[start:end].encode("utf-16-le")) // 2
+            result.append(MessageEntityBlockquote(offset=offset, length=length, collapsed=True))
         result.sort(key=lambda entity: (entity.offset, -entity.length))
     return result
 
@@ -67,6 +76,8 @@ def entity_signature(entities):
         kind = kinds.get(type(item))
         if type(item).__name__ == "MessageEntityBlockquote":
             kind = "collapsed_quote" if getattr(item, "collapsed", False) else "quote"
+        elif type(item).__name__ == "MessageEntitySpoiler":
+            kind = "spoiler"
         if kind:
             specs.append((kind, item.offset, item.length, getattr(item, "url", "")))
     return canonical(specs)
@@ -263,13 +274,27 @@ try:
         print(f'CONFIRMED: sheet {sheet_id}, ID {row.get("ID", "")}, status={status}')
         return True
 
+    spoiler_bot_id = None
+    def spoiler_attribution_matches(message, desired):
+        global spoiler_bot_id
+        if not uses_spoiler(desired):
+            return True
+        if spoiler_bot_id is None:
+            _, name = bot_settings()
+            bot = telegram.get_entity(name)
+            if not getattr(bot, "bot", False) or (getattr(bot, "username", "") or "").lower() != name:
+                raise RuntimeError("Spoiler inline bot identity mismatch")
+            spoiler_bot_id = bot.id
+        return (getattr(message, "via_bot_id", None) == spoiler_bot_id
+                and not has_markup(message))
+
     def route_matches(channel, text, when, photo_required, desired, queue, pairs=()):
         matches = exact_matches(queue, text, when, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
-        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs,check_style=True)]
+        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs,check_style=True) and spoiler_attribution_matches(m,desired)]
 
     def published_in_interval(channel, text, when, photo_required, desired, pairs=()):
         matches = published_matches(telegram, channel, when, text, photo_required, formatting_matches if sheet_id != 0 else lambda m, d: True, desired)
-        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs)]
+        return matches if len(matches) > 1 else [m for m in matches if markup_matches(m,pairs) and spoiler_attribution_matches(m,desired)]
 
     # Explicit actions are handled before regular reconciliation. A pending action
     # must never fall through to the ordinary sending/reconciliation path.
@@ -354,6 +379,13 @@ try:
             desired_entities = entities_for(sheet, number, text) if sheet_id != 0 else None
 
             photo_link = str(row.get("Ссылка на картинку", "")).strip()
+            if uses_spoiler(desired_entities):
+                if not ((message.message or "") == text and message.date == target
+                        and bool(message.photo) == bool(photo_link)
+                        and formatting_matches(message, desired_entities)
+                        and spoiler_attribution_matches(message, desired_entities)):
+                    fail_row(number,row,"Спойлерный пост отличается; требуется явная замена через inline bot")
+                continue
             if has_config(row) or has_markup(message):
                 if not ((message.message or "") == text and message.date == target
                         and bool(message.photo) == bool(photo_link)
@@ -546,12 +578,16 @@ try:
             if photo_required and caption_length(content) > max_caption:
                 fail_row(number, row, f"Подпись {caption_length(content)} символов превышает лимит аккаунта {max_caption}; текст сохранён без сокращений", status="Ошибка")
                 continue
-            if pairs:
+            inline_required = bool(pairs) or uses_spoiler(desired)
+            if uses_spoiler(desired) and pairs:
+                fail_row(number,row,"Викторина со спойлером не должна добавлять кнопки",status="Ошибка")
+                continue
+            if inline_required:
                 if sheet_id == 0:
                     fail_row(number,row,"Production inline bot запрещён в тестовой вкладке",status="Ошибка")
                     continue
                 if not photo_required or caption_length(content)>max_caption:
-                    fail_row(number,row,"Кнопочный пост требует фото и подпись в пределах лимита аккаунта",status="Ошибка")
+                    fail_row(number,row,"Inline-публикация требует фото и подпись в пределах лимита аккаунта",status="Ошибка")
                     continue
                 try:
                     bot_settings()
@@ -577,7 +613,7 @@ try:
                 print(f'REVIEW: ID {row["ID"]} - changed after setting sending, no Telegram send')
                 continue
             try:
-                if pairs:
+                if inline_required:
                     def validate():
                         return (row_matches(sheet, number, sending_row)
                                 and (sheet_id == 0 or entity_signature(entities_for(sheet, number, content)) == entity_signature(desired))
@@ -592,7 +628,7 @@ try:
                     # queue/published duplicate checks. No immediate re-send.
                     rejected_request = type(getattr(exc, "request", None)).__name__
                     safe_rejection = rejected_request in ("SendMediaRequest", "SendMessageRequest", "UploadMediaRequest", "SaveFilePartRequest", "SaveBigFilePartRequest")
-                    fail_row(number, sending_row, f"Telegram FloodWait: {seconds} сек; следующая сверка", status="Готов" if safe_rejection and not pairs else None)
+                    fail_row(number, sending_row, f"Telegram FloodWait: {seconds} сек; следующая сверка", status="Готов" if safe_rejection and not inline_required else None)
                     raise SystemExit(75)
                 if type(exc).__name__ in ("MediaCaptionTooLongError", "MessageTooLongError", "EntityBoundsInvalidError"):
                     fail_row(number, sending_row, f"Telegram отклонил публикацию: {type(exc).__name__}; текст сохранён", status="Ошибка")
