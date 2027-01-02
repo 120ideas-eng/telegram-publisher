@@ -128,3 +128,36 @@ assert error is None and not st.sent and sheet.row[5] == 'Черновик'
 sheet, st, error = run_case(image=False)
 assert error is None and not st.sent and sheet.row[5] == 'Готов'
 print('✓ Проверены отправка с оформлением и фото, каналы, права, дубли, черновики и отсутствие картинки')
+# Real expandable quiz entities must include marker and answer but not footer.
+import ast
+from pathlib import Path
+source = ast.parse(Path("publisher.py").read_text())
+funcs = [x for x in source.body if isinstance(x, ast.FunctionDef)
+         and x.name in ("entities_for", "entity_signature", "formatting_matches")]
+ns = {}
+from rich_text import canonical
+ns.update(canonical=canonical)
+for name in ("MessageEntityBold", "MessageEntityItalic", "MessageEntityUnderline",
+             "MessageEntityStrike", "MessageEntityTextUrl"):
+    ns[name] = getattr(sys.modules["telethon.tl.types"], name)
+class MessageEntityBlockquote(Entity):
+    def __init__(self, offset, length, collapsed=False):
+        super().__init__(offset, length)
+        self.collapsed = collapsed
+sys.modules["telethon.tl.types"].MessageEntityBlockquote = MessageEntityBlockquote
+ns.update(read_cell=lambda sheet, row: {}, entity_specs=lambda cell, text: [])
+exec(compile(ast.Module(body=funcs, type_ignores=[]), "<publisher formatting>", "exec"), ns)
+quiz = "🎯 Вопрос\n\nНажми, чтобы раскрыть ответ\n✅ Ответ\n\n📊 @Налоги_de\nПодпись"
+ent = ns["entities_for"](None, 2, quiz)
+assert len(ent) == 1 and ent[0].collapsed
+assert ent[0].offset == len("🎯 Вопрос\n\n".encode("utf-16-le")) // 2
+assert ent[0].length == len("Нажми, чтобы раскрыть ответ\n✅ Ответ".encode("utf-16-le")) // 2
+assert ns["formatting_matches"](types.SimpleNamespace(entities=ent), ent)
+assert not ns["formatting_matches"](types.SimpleNamespace(entities=[MessageEntityBlockquote(ent[0].offset, ent[0].length)]), ent)
+try:
+    ns["entities_for"](None, 2, "Нажми, чтобы раскрыть ответ\nБез подписи")
+except ValueError:
+    pass
+else:
+    raise AssertionError("Malformed quiz should fail closed")
+print("✓ Expandable quote: UTF-16, answer-only bounds, collapsed flag verification")
