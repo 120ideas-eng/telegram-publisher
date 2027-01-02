@@ -1,6 +1,6 @@
 """Explicit, ID-based scheduled-message mutations. Never sends a new message."""
 from datetime import datetime
-from inline_buttons import BUTTON_KEYS, has_config, has_markup
+from inline_buttons import BUTTON_KEYS, has_config, has_markup, button_config, bot_settings
 from publisher_safety import caption_length, flood_seconds, diagnostic, parse_schedule
 
 KEYS = ("ID", "Дата", "Время", "Текст", "Канал", "Статус", "Telegram ID",
@@ -65,7 +65,7 @@ def process_action(telegram, sheet, number, row, route, tz, entities_for,
         print(f"ACTION SUCCESS: ID {row_id}, Telegram ID {telegram_id}, {action}, {status}")
 
     try:
-        if action not in ("Обновить", "Снять"):
+        if action not in ("Обновить", "Снять", "Заменить"):
             return review("unknown action")
         if not with_formatting:
             return review("actions not supported in the test worksheet")
@@ -87,11 +87,34 @@ def process_action(telegram, sheet, number, row, route, tz, entities_for,
             # a cancelled item. Fail closed, never create a replacement.
             return review("scheduled ID absent or ambiguous; manual queue/channel review required")
         message = existing[0]
-        if has_config(row) or has_markup(message):
+        if action != "Заменить" and (has_config(row) or has_markup(message)):
             return review("button post: replacement/removal requires separate confirmation")
         if (message.date - datetime.now(tz)).total_seconds() <= 120:
             return review("existing scheduled time too close or passed")
-        if action == "Снять":
+        if action == "Заменить":
+            stage = "replacement preflight"
+            target = parse_schedule(row["Дата"], row["Время"], tz)
+            text = str(row.get("Текст", "") or "")
+            link = str(row.get("Ссылка на картинку", "") or "").strip()
+            pairs = button_config(row)
+            if not text.strip() or not link or caption_length(text) > max_caption:
+                return review("replacement requires complete text and valid caption/photo")
+            if (target - datetime.now(tz)).total_seconds() <= 120:
+                return review("replacement publication time too close or passed")
+            if pairs:
+                bot_settings()
+            desired = entities_for(sheet, number, text)
+            photo = find_photo_by_url(link)
+            if photo is None:
+                return review("replacement photo is unavailable")
+            if any(m.id != telegram_id and (m.message or "").rstrip() == text.rstrip() for m in queue()):
+                return review("duplicate replacement text already scheduled")
+            if any((m.message or "").rstrip() == text.rstrip() for m in telegram.iter_messages(channel, limit=200)):
+                # Conservative, no scheduled removal if normal send would reject.
+                return review("replacement duplicates a published post")
+            if not row_matches(sheet, number, row) or entity_signature(entities_for(sheet, number, text)) != entity_signature(desired):
+                return review("replacement row or formatting changed")
+        if action in ("Снять", "Заменить"):
             stage = "delete confirmation"
             if not row_matches(sheet, number, row):
                 return review("row changed before removal")
@@ -110,6 +133,21 @@ def process_action(telegram, sheet, number, row, route, tz, entities_for,
             if datetime.now(tz) >= message.date:
                 return review("original publication time passed during deletion; verify channel manually")
             stage = "saving removal"
+            if action == "Заменить":
+                # Only a verified unsent deletion makes this stable content-plan
+                # row eligible for the existing fresh-send/recovery machinery.
+                if not row_matches(sheet, number, row):
+                    return review("row changed after confirmed deletion; manual review required")
+                sheet.batch_update([
+                    {"range": f"F{number}:G{number}", "values": [["Готов", ""]]},
+                    {"range": f"J{number}", "values": [[""]]},
+                ])
+                expected = dict(row, **{"Статус": "Готов", "Telegram ID": "", "Действие": ""})
+                if not row_matches(sheet, number, expected):
+                    raise RuntimeError("replacement readiness not confirmed")
+                diagnostic(sheet, number, "")
+                print(f"REPLACEMENT READY: ID {row_id}, removed Telegram ID {telegram_id}")
+                return
             return finish("Снято")
 
         stage = "prepare update"
